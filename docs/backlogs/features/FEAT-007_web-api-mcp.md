@@ -1,6 +1,6 @@
 # FEAT-007: FastAPI REST API・FastMCPサーバ・管理用Webダッシュボード
 
-- ステータス: TODO
+- ステータス: DONE
 - 優先度: P1
 - 依存: FEAT-005, FEAT-006
 - 関連設計: [システム設計書 §3](../../design/architecture.md), [技術選定 §4-5](../../design/tech-selection.md)

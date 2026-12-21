@@ -1,6 +1,6 @@
 # FEAT-003: LLM CLIプロバイダアダプタ (`claude` / `grok` / `agy`) 実装
 
-- ステータス: TODO
+- ステータス: DONE
 - 優先度: P0
 - 依存: FEAT-002
 - 関連設計: [要件定義書 §4](../../design/requirements.md), [システム設計書 §2.5](../../design/architecture.md)

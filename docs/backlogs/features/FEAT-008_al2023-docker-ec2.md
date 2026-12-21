@@ -1,6 +1,6 @@
 # FEAT-008: Amazon Linux 2023 Dockerfile・EC2セットアップ・運用/デバッグREADME
 
-- ステータス: TODO
+- ステータス: DONE
 - 優先度: P1
 - 依存: FEAT-007
 - 関連設計: [システム設計書 §6](../../design/architecture.md), [要件定義書 §3](../../design/requirements.md)

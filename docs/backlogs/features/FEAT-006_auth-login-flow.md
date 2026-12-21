@@ -1,6 +1,6 @@
 # FEAT-006: 認証状態監視・自動再認証試行・Webログイン誘導フロー
 
-- ステータス: TODO
+- ステータス: DONE
 - 優先度: P1
 - 依存: FEAT-003, FEAT-005
 - 関連設計: [要件定義書 §2 FR-06](../../design/requirements.md), [システム設計書 §2.5](../../design/architecture.md)

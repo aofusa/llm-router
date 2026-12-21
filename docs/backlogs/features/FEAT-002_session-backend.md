@@ -1,6 +1,6 @@
 # FEAT-002: セッション管理抽象層 (`NativePtyBackend` / `TmuxBackend`) とデバッグアタッチCLI
 
-- ステータス: TODO
+- ステータス: DONE
 - 優先度: P0
 - 依存: FEAT-001
 - 関連設計: [システム設計書 §2.1](../../design/architecture.md), [技術選定 §3](../../design/tech-selection.md)

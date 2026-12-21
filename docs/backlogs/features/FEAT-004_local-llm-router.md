@@ -1,6 +1,6 @@
 # FEAT-004: ローカルLLM判定器 (ルールフィルタ + FunctionGemma / Gemma4 E2B テキストオンリー)
 
-- ステータス: TODO
+- ステータス: DONE
 - 優先度: P0
 - 依存: FEAT-001
 - 関連設計: [システム設計書 §2.3](../../design/architecture.md), [技術選定 §1-2](../../design/tech-selection.md)

@@ -16,14 +16,14 @@
 
 | チケットID | タイトル | 優先度 | ステータス | 依存チケット | 詳細ファイル |
 |---|---|---|---|---|---|
-| FEAT-001 | プロジェクト基盤・設定管理・実行ディレクトリ構造構築 | P0 | TODO | なし | [FEAT-001_core-config.md](features/FEAT-001_core-config.md) |
-| FEAT-002 | セッション管理抽象層 (`NativePtyBackend` / `TmuxBackend`) とデバッグアタッチCLI | P0 | TODO | FEAT-001 | [FEAT-002_session-backend.md](features/FEAT-002_session-backend.md) |
-| FEAT-003 | LLM CLIプロバイダアダプタ (`claude` / `grok` / `agy`) 実装 | P0 | TODO | FEAT-002 | [FEAT-003_provider-adapters.md](features/FEAT-003_provider-adapters.md) |
-| FEAT-004 | ローカルLLM判定器 (ルールフィルタ + FunctionGemma / Gemma4 E2B テキストオンリー) | P0 | TODO | FEAT-001 | [FEAT-004_local-llm-router.md](features/FEAT-004_local-llm-router.md) |
-| FEAT-005 | ルーティング・フェイルオーバ制御とハンドオフ・モデル間共有機構 | P0 | TODO | FEAT-003, FEAT-004 | [FEAT-005_orchestrator-handoff.md](features/FEAT-005_orchestrator-handoff.md) |
-| FEAT-006 | 認証状態監視・自動再認証試行・Webログイン誘導フロー | P1 | TODO | FEAT-003, FEAT-005 | [FEAT-006_auth-login-flow.md](features/FEAT-006_auth-login-flow.md) |
-| FEAT-007 | FastAPI REST API・FastMCPサーバ・管理用Webダッシュボード | P1 | TODO | FEAT-005, FEAT-006 | [FEAT-007_web-api-mcp.md](features/FEAT-007_web-api-mcp.md) |
-| FEAT-008 | Amazon Linux 2023 Dockerfile・EC2セットアップ・運用/デバッグREADME | P1 | TODO | FEAT-007 | [FEAT-008_al2023-docker-ec2.md](features/FEAT-008_al2023-docker-ec2.md) |
+| FEAT-001 | プロジェクト基盤・設定管理・実行ディレクトリ構造構築 | P0 | DONE | なし | [FEAT-001_core-config.md](features/FEAT-001_core-config.md) |
+| FEAT-002 | セッション管理抽象層 (`NativePtyBackend` / `TmuxBackend`) とデバッグアタッチCLI | P0 | DONE | FEAT-001 | [FEAT-002_session-backend.md](features/FEAT-002_session-backend.md) |
+| FEAT-003 | LLM CLIプロバイダアダプタ (`claude` / `grok` / `agy`) 実装 | P0 | DONE | FEAT-002 | [FEAT-003_provider-adapters.md](features/FEAT-003_provider-adapters.md) |
+| FEAT-004 | ローカルLLM判定器 (ルールフィルタ + FunctionGemma / Gemma4 E2B テキストオンリー) | P0 | DONE | FEAT-001 | [FEAT-004_local-llm-router.md](features/FEAT-004_local-llm-router.md) |
+| FEAT-005 | ルーティング・フェイルオーバ制御とハンドオフ・モデル間共有機構 | P0 | DONE | FEAT-003, FEAT-004 | [FEAT-005_orchestrator-handoff.md](features/FEAT-005_orchestrator-handoff.md) |
+| FEAT-006 | 認証状態監視・自動再認証試行・Webログイン誘導フロー | P1 | DONE | FEAT-003, FEAT-005 | [FEAT-006_auth-login-flow.md](features/FEAT-006_auth-login-flow.md) |
+| FEAT-007 | FastAPI REST API・FastMCPサーバ・管理用Webダッシュボード | P1 | DONE | FEAT-005, FEAT-006 | [FEAT-007_web-api-mcp.md](features/FEAT-007_web-api-mcp.md) |
+| FEAT-008 | Amazon Linux 2023 Dockerfile・EC2セットアップ・運用/デバッグREADME | P1 | DONE | FEAT-007 | [FEAT-008_al2023-docker-ec2.md](features/FEAT-008_al2023-docker-ec2.md) |
 
 ---
 
