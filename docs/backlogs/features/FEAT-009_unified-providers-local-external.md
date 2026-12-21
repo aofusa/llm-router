@@ -29,8 +29,10 @@
 3. **`openai_compatible`**: OpenAI Chat Completions 互換 HTTP/SSE クライアント（Ollama `http://host:11434/v1`, `llama-server`, vLLM, LM Studio, OpenAI, xAI, OpenRouter, LiteLLM Proxy, Bedrock Access Gateway 等へ単一実装で接続可能）
 4. **`anthropic_http`** (将来拡張スロット): Anthropic Messages API 直接接続用
 
-### 2. 設定ファイルスキーマ案 (`providers.example.json`)
-- 環境変数 `ROUTER_PROVIDERS_CONFIG`（またはCLI引数 `--providers-config`）でJSONパスを指定。未指定時は従来の `claude > grok > gemini` を自動生成し完全後方互換を維持する。
+### 2. 設定ファイルスキーマ案 (`providers.json`)
+- 環境変数 `ROUTER_PROVIDERS_CONFIG`（またはCLI引数 `--providers-config`）でJSONパスを指定（既定パス: `./providers.json`）。
+- リポジトリ同梱の既定 `providers.json` には `claude > grok > gemini` をデフォルト記載する。
+- **設定ファイルが存在しない、または `providers` 配列が空の場合は、`claude > grok > gemini` を自動生成せず、`local_llamacpp` の `functiongemma` のみ** を唯一のプロバイダとして起動する。
 - **セキュリティ原則**: APIキーの生値をJSONに書かせず、`api_key_env` で環境変数名のみを指定する（GitHub公開時の秘密情報漏えい防止）。接続先URLは SSRF 対策として許可スキーム（`http`/`https`）と設定ベース許可リストで検証する。
 
 ```json
@@ -104,8 +106,10 @@
 - **Webダッシュボード / API / MCP 対応**: 動的プロバイダID（固定の3種制限を解除）に対応し、Web画面からローカルLLMや外部HTTPプロバイダの優先度変更・有効/無効切替・疎通テストを行えるようにする。
 
 ## 受け入れ基準 (Acceptance Criteria)
-- [ ] `providers.json` が未指定でも既存の `claude > grok > gemini` 構成がそのまま動作する（後方互換）。
-- [ ] `local_llamacpp` プロバイダが優先順位リストに含められ、上位CLIの429発生時に自動でハンドオフ・応答できる。
+- [ ] リポジトリ既定の `providers.json` に `claude > grok > gemini` がデフォルト記載されており、読み込み時にその優先順位で動作する。
+- [ ] 設定ファイルが存在しない・または空の場合は `claude > grok > gemini` を自動登録せず、`local_llamacpp` の `functiongemma` のみで起動・応答する。
+- [ ] `local_llamacpp` プロバイダ（`functiongemma` / `gemma4:e2b` / 任意GGUF）が優先順位リストに含められ、上位CLIの429発生時に自動でハンドオフ・応答できる。
 - [ ] `openai_compatible` プロバイダ（モックHTTPサーバおよびOllama互換API）へのルーティング・429フェイルオーバ・会話継続が動作する。
 - [ ] `api_key_env` 経由の秘密情報読み込みとログマスキングが機能し、生キーをJSONに保存しない。
 - [ ] Webダッシュボード・REST API・MCPのすべてで動的プロバイダIDの優先度変更・有効/無効切替ができる。
+- [ ] `scripts/download-model.py` の `functiongemma` デフォルト取得元を `llama.cpp` 公式組織の `ggml-org/functiongemma-270m-it-GGUF` (`functiongemma-270m-it-q8_0.gguf`) へ切り替える。

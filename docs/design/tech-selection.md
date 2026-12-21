@@ -104,6 +104,14 @@
 | 6 | InitContainer / 専用データボリュームイメージ | 中 | 低（EC2単体で煩雑） | 分離 | 高 | 高 | 不採用（EC2直接展開と相性が悪い） |
 
 ### 推奨まとめ
-- **`functiongemma`（約250MB）**: **案1（`ARG INCLUDE_FUNCTIONGEMMA=true` デフォルト同梱 + HFキャッシュ互換パス `/var/cache/huggingface/hub`）** を採用。プライベート運用での即時スピンアップと単体ポータビリティを確保しつつ、公開レジストリ配布や軽量イメージが必要な場合は `--build-arg INCLUDE_FUNCTIONGEMMA=false` で即座に非同梱化できる。
-- **`gemma4:e2b`（約2.1GB以上）**: **案3（デフォルト非同梱・HF CLIキャッシュ共有）** を採用。ユーザーが `huggingface-cli download` 等で配置したキャッシュ、または `.env` / CLI引数指定のパスが存在する場合のみ利用可能とする。
+- **`functiongemma`（約278MB）**: **案1（`ARG INCLUDE_FUNCTIONGEMMA=true` デフォルト同梱 + HFキャッシュ互換パス `/var/cache/huggingface/hub`）** を採用。プライベート運用での即時スピンアップと単体ポータビリティを確保しつつ、公開レジストリ配布や軽量イメージが必要な場合は `--build-arg INCLUDE_FUNCTIONGEMMA=false` で即座に非同梱化できる。
+- **`gemma4:e2b`（約2.1GB以上）**: **案3（デフォルト非同梱・HF CLIキャッシュ共有）** を採用。ユーザーが `huggingface-cli` 等で配置したキャッシュ、または `.env` / CLI引数指定のパスが存在する場合のみ利用可能とする。
+
+### FunctionGemma 配布元の比較（Google公式 vs `ggml-org` vs `unsloth`）
+
+| 配布元リポジトリ | 性格 | 配布ファイル (サイズ) | 認証 (`HF_TOKEN` / 規約同意) | `llama-cpp-python` 直接利用 | 評価 |
+|---|---|---|---|---|---|
+| **`ggml-org/functiongemma-270m-it-GGUF`** (推奨デフォルト) | `llama.cpp` 開発元公式組織によるGGUF変換 | `functiongemma-270m-it-q8_0.gguf` (**278.1 MB**), `bf16` (517.7 MB) | **不要 (`gated: False`)** | **そのまま可**（8bit高精度） | **最推奨**（公式エコシステム・高精度・ビルド時トークン不要） |
+| `google/functiongemma-270m-it` | Google公式オリジナル | `model.safetensors` (511.4 MB), `tiny_garden.litertlm` (275.1 MB) | **必須 (`gated: manual`)** | 不可（GGUF未配布。PyTorch導入または自前GGUF変換が必要） | 自前変換・厳格ポリシー時の選択肢（`--model-path` で対応可） |
+| `unsloth/functiongemma-270m-it-GGUF` | サードパーティ (Unsloth) によるGGUF変換 | `functiongemma-270m-it-Q4_K_M.gguf` (241.4 MB) ほか多数 | 不要 (`gated: False`) | そのまま可 | 代替候補（`ggml-org` `q8_0` との差は36.7MBのみ） |
 

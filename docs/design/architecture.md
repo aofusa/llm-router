@@ -406,7 +406,9 @@ llm-router/
 ### 8.1 統一プロバイダ抽象化 (`ExecutionProvider` / FEAT-009)
 優先順位リストの対象を従来の3つの対話型CLI（`claude`, `grok`, `gemini`）に限定せず、ローカルLLMおよび外部HTTP LLMサービスを同一の優先度・フェイルオーバ・ハンドオフ制御へ統合する。
 
-- **設定ファイル**: `providers.json`（環境変数 `ROUTER_PROVIDERS_CONFIG` またはCLI引数 `--providers-config` で指定。未指定時は従来の `claude > grok > gemini` を自動生成して後方互換を維持）。
+- **設定ファイル**: `providers.json`（環境変数 `ROUTER_PROVIDERS_CONFIG` またはCLI引数 `--providers-config` で指定、既定パス `./providers.json`）。
+  - リポジトリ既定の `providers.json` には `claude > grok > gemini` をデフォルト記載する。
+  - `claude > grok > gemini` は設定ファイルに記載されている場合のみ有効とし、**設定ファイルが存在しない・またはプロバイダ定義が空の場合は `local_llamacpp` の `functiongemma` のみ** を唯一のデフォルトプロバイダとして動作させる。
 - **秘密情報の分離**: APIキーの生値はJSONへ記載せず、`api_key_env`（例: `"OPENAI_API_KEY"`）のように環境変数名参照のみを許可する。
 - **対応プロバイダ種別 (`type`)**:
   - `cli_pty`: 従来の永続PTY/tmux対話CLI（`claude`, `grok`, `agy`, 任意CLI）
