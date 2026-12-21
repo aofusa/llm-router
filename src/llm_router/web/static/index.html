@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>llm-router Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>llm-router 管理ダッシュボード</h1>
+    <div id="auth-controls" class="auth-controls">
+      <form id="login-form" class="inline-form">
+        <input id="token-input" type="password" placeholder="ROUTER_API_TOKEN" autocomplete="off" required>
+        <button type="submit">ログイン</button>
+      </form>
+      <button id="logout-btn" class="hidden" type="button">ログアウト</button>
+    </div>
+  </header>
+
+  <div id="status-banner" class="banner hidden" role="status"></div>
+
+  <main id="dashboard-main" class="grid hidden">
+    <section class="panel">
+      <h2>プロバイダ優先度・状態</h2>
+      <div id="provider-list" class="provider-list"></div>
+      <div id="auth-alerts" class="auth-alerts"></div>
+    </section>
+
+    <section class="panel">
+      <h2>プロンプト送信 (ルーティング実行)</h2>
+      <form id="task-form" class="stack-form">
+        <label for="session-id-input">セッションID (任意・継続対話用)</label>
+        <input id="session-id-input" type="text" placeholder="例: sess-dev-01" maxlength="64">
+        <label for="prompt-input">ユーザー入力</label>
+        <textarea id="prompt-input" rows="5" placeholder="LLMへ送る指示を入力..." required></textarea>
+        <button id="send-task-btn" type="submit">送信</button>
+      </form>
+      <h3>応答結果</h3>
+      <div id="task-meta" class="meta"></div>
+      <pre id="task-output" class="output-box"></pre>
+    </section>
+
+    <section class="panel wide">
+      <div class="terminal-header">
+        <h2>ライブセッション・ログ / 手動ログイン端末</h2>
+        <div class="tabs" id="terminal-tabs">
+          <button type="button" data-provider="claude" class="tab active">claude</button>
+          <button type="button" data-provider="grok" class="tab">grok</button>
+          <button type="button" data-provider="gemini" class="tab">gemini</button>
+        </div>
+      </div>
+      <pre id="terminal-view" class="terminal-view"></pre>
+      <form id="terminal-input-form" class="inline-form">
+        <input id="terminal-input" type="text" placeholder="選択中セッションへ直接入力 (ログイン操作・デバッグ用)">
+        <button type="submit">送信 (Enter)</button>
+        <button id="refresh-logs-btn" type="button">ログ更新</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
