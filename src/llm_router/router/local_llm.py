@@ -117,6 +117,19 @@ class LlamaCppRouterLLM(LocalRouterLLM):
         )
         return str(out["choices"][0]["text"]).strip()
 
+    def _infer_json_sync(self, system_prompt: str, user_prompt: str, max_tokens: int = 160) -> str:
+        assert self._llm is not None
+        out = self._llm.create_chat_completion(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            max_tokens=max_tokens,
+            temperature=0.0,
+            response_format={"type": "json_object"},
+        )
+        return str(out["choices"][0]["message"]["content"]).strip()
+
     async def classify_output(
         self,
         provider: str,
@@ -127,16 +140,11 @@ class LlamaCppRouterLLM(LocalRouterLLM):
             return await super().classify_output(provider, prompt_sent, output_snippet)
 
         trimmed = output_snippet[-1500:]
-        formatted = (
-            "<start_of_turn>user\n"
-            f"{ROUTING_SYSTEM_PROMPT}\n"
-            f"Provider: {provider}\n"
-            f"CLI Output:\n{trimmed}\n"
-            "<end_of_turn>\n"
-            "<start_of_turn>model\n"
-        )
+        user_msg = f"Provider: {provider}\nCLI Output:\n{trimmed}"
         try:
-            raw_text = await asyncio.to_thread(self._infer_sync, formatted, 160, 0.0)
+            raw_text = await asyncio.to_thread(
+                self._infer_json_sync, ROUTING_SYSTEM_PROMPT, user_msg, 160
+            )
             return parse_llm_decision(raw_text)
         except Exception as exc:
             logger.warning("Local LLM classification failed, using safe fallback: %s", exc)

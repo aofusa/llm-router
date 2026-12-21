@@ -22,7 +22,6 @@ python3.12 -m venv .venv
 .venv/bin/pip install --only-binary=:all: \
     --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu \
     -r requirements.txt
-.venv/bin/pip install --no-deps --no-build-isolation -e .
 
 echo "[3/4] Installing standalone LLM CLIs (skip if already installed)..."
 export PATH="$HOME/.local/bin:$PATH"
@@ -39,4 +38,4 @@ if [ ! -f .env ]; then
 fi
 
 echo "Setup complete! Start server with:"
-echo "  .venv/bin/python -m llm_router.main"
+echo "  PYTHONPATH=src .venv/bin/python -m llm_router.main"

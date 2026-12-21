@@ -15,7 +15,7 @@ from huggingface_hub import hf_hub_download
 
 DEFAULT_FILES: dict[str, tuple[str, str]] = {
     "functiongemma": (
-        "ggml-org/functiongemma-270m-it-GGUF",
+        "unsloth/functiongemma-270m-it-GGUF",
         "functiongemma-270m-it-Q4_K_M.gguf",
     ),
     "gemma4:e2b": (

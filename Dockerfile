@@ -6,6 +6,7 @@ ARG INSTALL_CLIS=true
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
     ROUTER_HOST=0.0.0.0 \
     ROUTER_PORT=8080 \
     SESSION_BACKEND=pty \
@@ -14,7 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ROUTER_BUNDLED_HF_CACHE=/var/cache/huggingface/hub \
     ROUTER_STATE_DIR=/var/lib/llm-router \
     ROUTER_WORKSPACE_DIR=/workspace \
-    PATH="/home/router/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    PATH="/home/router/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # Install only AL2023 standard packages and Python 3.12 (tmux is intentionally omitted by default)
 RUN dnf install -y --setopt=install_weak_deps=False \
@@ -46,8 +47,7 @@ COPY --chown=router:router src ./src
 COPY --chown=router:router scripts ./scripts
 COPY --chown=router:router .env.example README.md LICENSE-MIT LICENSE-APACHE ./
 
-RUN python3.12 -m pip install --no-cache-dir --no-deps --no-build-isolation -e . \
-    && chmod +x /app/scripts/entrypoint.sh /app/scripts/attach.py /app/scripts/download-model.py
+RUN chmod +x /app/scripts/entrypoint.sh /app/scripts/attach.py /app/scripts/download-model.py
 
 USER router
 
