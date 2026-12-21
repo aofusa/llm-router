@@ -1,0 +1,37 @@
+services:
+  llm-router:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INCLUDE_FUNCTIONGEMMA: "true"
+        INSTALL_CLIS: "true"
+    container_name: llm-router
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - .env
+    environment:
+      ROUTER_HOST: "0.0.0.0"
+      ROUTER_PORT: "8080"
+      SESSION_BACKEND: "${SESSION_BACKEND:-pty}"
+      ROUTER_LLM_MODEL: "${ROUTER_LLM_MODEL:-functiongemma}"
+      HF_HOME: "/home/router/.cache/huggingface"
+    volumes:
+      # Workspace directory visible to all LLM CLIs
+      - ./workspace:/workspace
+      # Persistent handoff, shared IPC, runtime config, and logs
+      - router_state:/var/lib/llm-router
+      # Share Hugging Face CLI cache with host (enables gemma4:e2b without baking into image)
+      - ${HOME}/.cache/huggingface:/home/router/.cache/huggingface
+      # Persistent CLI credentials (never commit these to Git)
+      - claude_creds:/home/router/.claude
+      - grok_creds:/home/router/.grok
+      - gemini_creds:/home/router/.gemini
+    restart: unless-stopped
+
+volumes:
+  router_state:
+  claude_creds:
+  grok_creds:
+  gemini_creds:
