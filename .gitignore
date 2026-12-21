@@ -1,0 +1,50 @@
+# AI temporary artifacts (tracked directory structure only via .gitkeep)
+docs/artifacts/*
+!docs/artifacts/.gitkeep
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+auth.json
+credentials.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local LLM model weights and caches
+models/
+*.gguf
+*.litertlm
+*.onnx
+*.bin
+*.safetensors
+
+# Runtime state, logs, sockets, and handoff workspace
+.llm-router/
+var/
+logs/
+*.log
+*.sock
+*.pid
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
