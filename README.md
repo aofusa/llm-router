@@ -8,8 +8,8 @@
 - **優先度ルーティング & 自動フェイルオーバ**: デフォルト優先度 `claude > grok > gemini`。`.env`・環境変数・Webダッシュボード・REST API・MCPから動的に優先度および有効/無効を変更可能。
 - **モデル間ハンドオフ & 相互通信**: レート制限・認証切れ・障害時に直前モデルの作業経過とワークスペース差分を `.llm-router/handoff/` へ記録し、次モデルへ引き継ぎ。`.llm-router/shared/` 経由のモデル間共有にも対応。
 - **CPU専用・テキストオンリー ローカルLLM**:
-  - デフォルト: ルールベース高速フィルタ + `ggml-org/functiongemma-270m-it-GGUF` (`functiongemma-270m-it-q8_0.gguf`, 約278MB, RAM 1GB未満)
-  - オプション: `gemma4:e2b` テキストオンリーモード（ユーザーがHFキャッシュ等へ配置済の場合に利用可能）
+  - デフォルト: ルールベース高速フィルタ + `ggml-org/functiongemma-270m-it-GGUF` (`functiongemma-270m-it-q8_0.gguf`, 約278MB, AL2023コンテナ全体実測RSS 約175 から 298 MiB)
+  - オプション: `gemma4:e2b` テキストオンリーモード（`ggml-org/gemma-4-E2B-it-GGUF` `Q4_0`, 約2.7GB, AL2023コンテナ全体実測RSS 約513 から 537 MiB、ユーザーがHFキャッシュ等へ配置済の場合に利用可能）
   - Hugging Face CLI (`~/.cache/huggingface/hub`) とキャッシュパスを共有。解決優先順は `--model-path` 引数 -> `.env`/`ROUTER_LLM_MODEL_PATH` -> HFキャッシュ -> コンテナ同梱キャッシュ。
 - **統一プロバイダ設定 (`providers.json`)**:
   - リポジトリ既定の [providers.json](providers.json) に `claude > grok > gemini` を記載。設定ファイルが存在しない・または空の場合は `local_llamacpp` の `functiongemma` のみで単体起動します。
