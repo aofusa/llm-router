@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import hashlib
 import logging
 import os
 import pty
@@ -11,6 +12,7 @@ import re
 import signal
 import struct
 import subprocess
+import tempfile
 import termios
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -128,6 +130,15 @@ class NativePtyBackend:
         stream = pyte.ByteStream(screen)
         log_path = self._logs_dir / f"{name}.log"
         socket_path = self._sockets_dir / f"{name}.sock"
+        if len(str(socket_path).encode("utf-8")) > 95:
+            short_hash = hashlib.sha256(str(self._sockets_dir).encode("utf-8")).hexdigest()[:8]
+            short_dir = Path(tempfile.gettempdir()) / f"lr-{short_hash}"
+            short_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(short_dir, 0o700)
+            except OSError:
+                pass
+            socket_path = short_dir / f"{name}.sock"
 
         sess = _PtyProcess(
             provider=name,
@@ -358,6 +369,9 @@ class NativePtyBackend:
 
     def get_socket_path(self, provider: str) -> Path:
         name = self._safe_provider_name(provider)
+        sess = self._sessions.get(name)
+        if sess is not None:
+            return sess.socket_path
         return self._sockets_dir / f"{name}.sock"
 
     async def subscribe_output(self, provider: str) -> AsyncIterator[bytes]:
