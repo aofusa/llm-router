@@ -24,10 +24,10 @@
 | FEAT-006 | 認証状態監視・自動再認証試行・Webログイン誘導フロー | P1 | DONE | FEAT-003, FEAT-005 | [FEAT-006_auth-login-flow.md](features/FEAT-006_auth-login-flow.md) |
 | FEAT-007 | FastAPI REST API・FastMCPサーバ・管理用Webダッシュボード | P1 | DONE | FEAT-005, FEAT-006 | [FEAT-007_web-api-mcp.md](features/FEAT-007_web-api-mcp.md) |
 | FEAT-008 | Amazon Linux 2023 Dockerfile・EC2セットアップ・運用/デバッグREADME | P1 | DONE | FEAT-007 | [FEAT-008_al2023-docker-ec2.md](features/FEAT-008_al2023-docker-ec2.md) |
-| FEAT-009 | 統一プロバイダ設定 (`providers.json`) とローカルLLM / 外部HTTPサービス対応 | P1 | TODO | FEAT-005, FEAT-007 | [FEAT-009_unified-providers-local-external.md](features/FEAT-009_unified-providers-local-external.md) |
-| FEAT-010 | 外部連携アダプタ共通基盤と GitHub Self-Hosted Runner 連携 | P2 | TODO | FEAT-007, FEAT-009 | [FEAT-010_adapter-base-github-runner.md](features/FEAT-010_adapter-base-github-runner.md) |
-| FEAT-011 | Slack 連携アダプタ (メンション・チャンネル・スレッド継続応答) | P2 | TODO | FEAT-010 | [FEAT-011_slack-adapter.md](features/FEAT-011_slack-adapter.md) |
-| FEAT-012 | Notion 連携アダプタ (調査結果・入出力の構造化自動書き出し) | P2 | TODO | FEAT-010 | [FEAT-012_notion-adapter.md](features/FEAT-012_notion-adapter.md) |
+| FEAT-009 | 統一プロバイダ設定 (`providers.json`) とローカルLLM / 外部HTTPサービス対応 | P1 | DONE | FEAT-005, FEAT-007 | [FEAT-009_unified-providers-local-external.md](features/FEAT-009_unified-providers-local-external.md) |
+| FEAT-010 | 外部連携アダプタ共通基盤と GitHub Self-Hosted Runner 連携 | P2 | DONE | FEAT-007, FEAT-009 | [FEAT-010_adapter-base-github-runner.md](features/FEAT-010_adapter-base-github-runner.md) |
+| FEAT-011 | Slack 連携アダプタ (メンション・チャンネル・スレッド継続応答) | P2 | DONE | FEAT-010 | [FEAT-011_slack-adapter.md](features/FEAT-011_slack-adapter.md) |
+| FEAT-012 | Notion 連携アダプタ (調査結果・入出力の構造化自動書き出し) | P2 | DONE | FEAT-010 | [FEAT-012_notion-adapter.md](features/FEAT-012_notion-adapter.md) |
 
 ---
 

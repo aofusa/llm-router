@@ -8,9 +8,13 @@
 - **優先度ルーティング & 自動フェイルオーバ**: デフォルト優先度 `claude > grok > gemini`。`.env`・環境変数・Webダッシュボード・REST API・MCPから動的に優先度および有効/無効を変更可能。
 - **モデル間ハンドオフ & 相互通信**: レート制限・認証切れ・障害時に直前モデルの作業経過とワークスペース差分を `.llm-router/handoff/` へ記録し、次モデルへ引き継ぎ。`.llm-router/shared/` 経由のモデル間共有にも対応。
 - **CPU専用・テキストオンリー ローカルLLM**:
-  - デフォルト: ルールベース高速フィルタ + `functiongemma-270m-it` (GGUF Q4_K_M, RAM 1GB未満)
+  - デフォルト: ルールベース高速フィルタ + `ggml-org/functiongemma-270m-it-GGUF` (`functiongemma-270m-it-q8_0.gguf`, 約278MB, RAM 1GB未満)
   - オプション: `gemma4:e2b` テキストオンリーモード（ユーザーがHFキャッシュ等へ配置済の場合に利用可能）
   - Hugging Face CLI (`~/.cache/huggingface/hub`) とキャッシュパスを共有。解決優先順は `--model-path` 引数 -> `.env`/`ROUTER_LLM_MODEL_PATH` -> HFキャッシュ -> コンテナ同梱キャッシュ。
+- **統一プロバイダ設定 (`providers.json`)**:
+  - リポジトリ既定の [providers.json](providers.json) に `claude > grok > gemini` を記載。設定ファイルが存在しない・または空の場合は `local_llamacpp` の `functiongemma` のみで単体起動します。
+  - [providers.example.json](providers.example.json) を参考に、ローカルLLM (`local_llamacpp`) や OpenAI互換HTTPサービス (`openai_compatible`: Ollama / `llama-server` / vLLM / OpenAI等) を任意の優先順位・`fallback_only` 付きで追加できます（APIキーは `api_key_env` による環境変数参照のみ）。
+- **外部連携アダプタ**: GitHub Self-Hosted Runner (`scripts/gh-router-job.py`)、Slack、Notion、HMAC署名付きWebhookアダプタを `src/llm_router/adapters/` に収録。
 - **Amazon Linux 2023 最適化（ビルド不要）**: Python 3.12 + プリビルドwheel（`--only-binary=:all:`）+ 各ネイティブCLIバイナリのみで動作。Rust/C/C++/Node.jsビルド不要で、DockerコンテナおよびEC2への直接展開の両方に対応。
 - **統合インターフェース**: 管理用Webダッシュボード（ノービルド）、REST API、MCPサーバ（Streamable HTTP `/mcp/`）を単一FastAPIアプリで提供。
 

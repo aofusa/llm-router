@@ -1,6 +1,6 @@
 # FEAT-009: 統一プロバイダ設定 (`providers.json`) とローカルLLM / 外部HTTPサービス対応
 
-- ステータス: TODO (設計済・実装待ち)
+- ステータス: DONE
 - 優先度: P1
 - 依存: FEAT-005, FEAT-007
 - 関連設計: [システム設計書](../../design/architecture.md), [技術選定・比較評価](../../design/tech-selection.md)

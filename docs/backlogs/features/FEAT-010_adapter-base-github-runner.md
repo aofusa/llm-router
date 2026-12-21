@@ -1,6 +1,6 @@
 # FEAT-010: 外部連携アダプタ共通基盤と GitHub Self-Hosted Runner 連携
 
-- ステータス: TODO (設計済・実装待ち)
+- ステータス: DONE
 - 優先度: P2
 - 依存: FEAT-007, FEAT-009
 - 関連設計: [要件定義書 §5](../../design/requirements.md), [システム設計書 §1, §4](../../design/architecture.md)
