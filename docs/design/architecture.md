@@ -398,3 +398,25 @@ llm-router/
 2. **認証情報の保護**: `~/.claude`, `~/.grok`, `~/.gemini` 等のクレデンシャルは永続ボリューム（Docker Volume / EFS）に分離し、パーミッション `0700` / `0600` を強制。ログ出力時にトークン・APIキーパターンを自動マスキングする。
 3. **コマンドインジェクション防止**: シェル経由（`shell=True`）の起動を禁止し、`execve` 相当の引数配列でCLIを起動する。ユーザー入力はPTY標準入力ストリームとしてのみ渡す。
 4. **OAuth/ログインの正当性**: 自動ログインは正規のAPIキー・ADC・リフレッシュトークンに限定し、CAPTCHAや対話型OAuth同意を迂回・自動化しない。
+
+---
+
+## 8. 拡張設計：統一プロバイダ設定（ローカルLLM / 外部HTTPサービス）と外部連携アダプタ
+
+### 8.1 統一プロバイダ抽象化 (`ExecutionProvider` / FEAT-009)
+優先順位リストの対象を従来の3つの対話型CLI（`claude`, `grok`, `gemini`）に限定せず、ローカルLLMおよび外部HTTP LLMサービスを同一の優先度・フェイルオーバ・ハンドオフ制御へ統合する。
+
+- **設定ファイル**: `providers.json`（環境変数 `ROUTER_PROVIDERS_CONFIG` またはCLI引数 `--providers-config` で指定。未指定時は従来の `claude > grok > gemini` を自動生成して後方互換を維持）。
+- **秘密情報の分離**: APIキーの生値はJSONへ記載せず、`api_key_env`（例: `"OPENAI_API_KEY"`）のように環境変数名参照のみを許可する。
+- **対応プロバイダ種別 (`type`)**:
+  - `cli_pty`: 従来の永続PTY/tmux対話CLI（`claude`, `grok`, `agy`, 任意CLI）
+  - `local_llamacpp`: ローカルCPU/GGUF直接推論（`functiongemma`, `gemma4:e2b`, 任意GGUF。HFキャッシュ共有、テキストオンリー、`fallback_only` フラグ対応）
+  - `openai_compatible`: OpenAI Chat Completions 互換 HTTP/SSE 接続（Ollama, `llama-server`, vLLM, LM Studio, OpenAI, xAI, OpenRouter, LiteLLM Proxy, Bedrock Access Gateway 等へ単一実装で接続）
+  - `anthropic_http`: Anthropic Messages API 直接接続（拡張スロット）
+
+### 8.2 外部連携アダプタ基盤 (`IntegrationAdapter` / FEAT-010 から FEAT-012)
+- `src/llm_router/adapters/` 配下に共通プロトコル `IntegrationAdapter`（`on_task_completed`, `on_failover`, `on_auth_required` フック + HMAC署名付きWebhook通知）を配置する。
+- **GitHub Self-Hosted Runner (`FEAT-010`)**: PR単位の `session_id` マッピングと `scripts/gh-router-job.py` による PRレビュー / テスト解析 / IssueからのドラフトPR作成。
+- **Slack (`FEAT-011`)**: インバウンドポート不要の Socket Mode をデフォルトとし、許可チャンネル・スレッド単位のセッション継続応答を提供。
+- **Notion (`FEAT-012`)**: 完了タスクやハンドオフ履歴を `mask_secrets()` 適用後にMarkdownからNotionブロックへ変換して自動・明示書き出し。
+
