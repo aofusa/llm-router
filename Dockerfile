@@ -45,7 +45,7 @@ RUN python3.12 -m pip install --no-cache-dir --only-binary=:all: \
 
 COPY --chown=router:router src ./src
 COPY --chown=router:router scripts ./scripts
-COPY --chown=router:router .env.example README.md LICENSE-MIT LICENSE-APACHE ./
+COPY --chown=router:router .env.example providers.json README.md LICENSE-MIT LICENSE-APACHE ./
 
 RUN chmod +x /app/scripts/entrypoint.sh /app/scripts/attach.py /app/scripts/download-model.py
 

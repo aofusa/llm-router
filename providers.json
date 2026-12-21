@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "default_priority": [
+    "claude",
+    "grok",
+    "gemini"
+  ],
+  "providers": [
+    {
+      "id": "claude",
+      "type": "cli_pty",
+      "enabled": true,
+      "command": "claude",
+      "adapter": "claude",
+      "capabilities": ["coding", "agent"]
+    },
+    {
+      "id": "grok",
+      "type": "cli_pty",
+      "enabled": true,
+      "command": "grok",
+      "adapter": "grok",
+      "capabilities": ["coding", "agent"]
+    },
+    {
+      "id": "gemini",
+      "type": "cli_pty",
+      "enabled": true,
+      "command": "agy",
+      "adapter": "gemini",
+      "capabilities": ["coding", "agent"]
+    }
+  ]
+}

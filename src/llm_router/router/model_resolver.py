@@ -24,7 +24,7 @@ MODEL_PRESETS: dict[str, ModelPreset] = {
             "ggml-org/functiongemma-270m-it-GGUF",
             "unsloth/functiongemma-270m-it-GGUF",
         ),
-        preferred_filename_substrs=("Q4_K_M", "Q4_0", "Q8_0", "f16"),
+        preferred_filename_substrs=("q8_0", "Q4_K_M", "Q4_0", "bf16"),
         allow_bundled=True,
     ),
     "gemma4:e2b": ModelPreset(

@@ -33,6 +33,7 @@ class RouterSettings(BaseSettings):
     router_cookie_secure: bool = Field(default=False, alias="ROUTER_COOKIE_SECURE")
 
     # Priority & enabled flags
+    router_providers_config: str = Field(default="providers.json", alias="ROUTER_PROVIDERS_CONFIG")
     router_priority: str = Field(default="claude,grok,gemini", alias="ROUTER_PRIORITY")
     provider_claude_enabled: bool = Field(default=True, alias="PROVIDER_CLAUDE_ENABLED")
     provider_grok_enabled: bool = Field(default=True, alias="PROVIDER_GROK_ENABLED")
@@ -85,6 +86,7 @@ class RouterSettings(BaseSettings):
     # CLI override slots (populated from argparse)
     cli_model_path: str | None = Field(default=None, exclude=True)
     cli_hf_cache_dir: str | None = Field(default=None, exclude=True)
+    cli_providers_config: str | None = Field(default=None, exclude=True)
 
     @field_validator("router_priority")
     @classmethod
@@ -164,11 +166,19 @@ class RouterSettings(BaseSettings):
                 except OSError:
                     pass
 
-    def load_dynamic_config(self) -> RuntimeDynamicConfig:
-        """Load persisted dynamic priority/enabled state if present, else use env defaults."""
+    def load_dynamic_config(
+        self,
+        default_priority: list[str] | None = None,
+        default_enabled: dict[str, bool] | None = None,
+    ) -> RuntimeDynamicConfig:
+        """Load persisted dynamic priority/enabled state if present, else use provided defaults."""
+        known_priority = list(default_priority) if default_priority is not None else self.get_priority_list()
+        known_enabled = (
+            dict(default_enabled) if default_enabled is not None else self.get_enabled_map()
+        )
         default_cfg = RuntimeDynamicConfig(
-            priority=self.get_priority_list(),
-            enabled=self.get_enabled_map(),
+            priority=known_priority,
+            enabled=known_enabled,
         )
         path = self.runtime_state_file
         if not path.is_file():
@@ -176,12 +186,12 @@ class RouterSettings(BaseSettings):
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             loaded = RuntimeDynamicConfig.model_validate(raw)
-            # Ensure all known providers exist
-            prio = [p for p in loaded.priority if p in VALID_PROVIDERS]
-            for p in VALID_PROVIDERS:
+            known_set = set(known_priority)
+            prio = [p for p in loaded.priority if p in known_set]
+            for p in known_priority:
                 if p not in prio:
                     prio.append(p)
-            enabled = {p: bool(loaded.enabled.get(p, default_cfg.enabled[p])) for p in VALID_PROVIDERS}
+            enabled = {p: bool(loaded.enabled.get(p, known_enabled.get(p, True))) for p in known_priority}
             return RuntimeDynamicConfig(priority=prio, enabled=enabled)
         except Exception as exc:
             logger.warning("Failed to load runtime_state.json, falling back to defaults: %s", exc)

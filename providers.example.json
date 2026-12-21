@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "default_priority": [
+    "claude",
+    "grok",
+    "gemini",
+    "ollama-local",
+    "external-openai",
+    "local-functiongemma"
+  ],
+  "providers": [
+    {
+      "id": "claude",
+      "type": "cli_pty",
+      "enabled": true,
+      "command": "claude",
+      "adapter": "claude",
+      "capabilities": ["coding", "agent"]
+    },
+    {
+      "id": "grok",
+      "type": "cli_pty",
+      "enabled": true,
+      "command": "grok",
+      "adapter": "grok",
+      "capabilities": ["coding", "agent"]
+    },
+    {
+      "id": "gemini",
+      "type": "cli_pty",
+      "enabled": true,
+      "command": "agy",
+      "adapter": "gemini",
+      "capabilities": ["coding", "agent"]
+    },
+    {
+      "id": "ollama-local",
+      "type": "openai_compatible",
+      "enabled": false,
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "qwen2.5-coder:7b",
+      "api_key_env": "OLLAMA_API_KEY",
+      "timeout_sec": 120,
+      "capabilities": ["coding", "chat", "local_http"]
+    },
+    {
+      "id": "external-openai",
+      "type": "openai_compatible",
+      "enabled": false,
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4o",
+      "api_key_env": "OPENAI_API_KEY",
+      "timeout_sec": 120,
+      "capabilities": ["coding", "chat", "cloud_http"]
+    },
+    {
+      "id": "local-functiongemma",
+      "type": "local_llamacpp",
+      "enabled": true,
+      "fallback_only": true,
+      "model_preset": "functiongemma",
+      "model_path": "",
+      "n_ctx": 2048,
+      "n_threads": 2,
+      "text_only": true,
+      "capabilities": ["offline", "fallback"]
+    }
+  ]
+}

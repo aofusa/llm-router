@@ -88,7 +88,7 @@ def build_api_router(
 
     @router.patch("/api/v1/providers/{name}", dependencies=[Depends(require_auth)])
     async def patch_provider(name: str, payload: ProviderPatchRequest) -> dict[str, Any]:
-        if name not in VALID_PROVIDERS:
+        if not orchestrator.has_provider(name):
             raise HTTPException(status_code=404, detail="Provider not found")
         if payload.enabled is not None:
             st = await orchestrator.set_provider_enabled(name, payload.enabled)
@@ -98,14 +98,18 @@ def build_api_router(
             return st.model_dump(mode="json")
         if payload.action == "login":
             st = orchestrator.get_provider(name)
+            if orchestrator.get_provider_config(name).type != "cli_pty":
+                raise HTTPException(status_code=400, detail="Interactive login is only for cli_pty providers")
             info = await orchestrator.auth.trigger_interactive_login(name, st)
             return {"provider": st.model_dump(mode="json"), "login": info}
         return orchestrator.get_provider(name).model_dump(mode="json")
 
     @router.get("/api/v1/providers/{name}/logs", dependencies=[Depends(require_auth)])
     async def get_provider_logs(name: str) -> dict[str, str]:
-        if name not in VALID_PROVIDERS:
+        if not orchestrator.has_provider(name):
             raise HTTPException(status_code=404, detail="Provider not found")
+        if orchestrator.get_provider_config(name).type != "cli_pty":
+            return {"provider": name, "screen": "(non-PTY provider)", "recent_output": ""}
         screen = await orchestrator.backend.read_screen(name)
         recent = await orchestrator.backend.read_recent_output(name, max_bytes=16384)
         return {"provider": name, "screen": screen, "recent_output": recent}
@@ -166,7 +170,10 @@ def build_api_router(
 
     @router.websocket("/ws/terminal/{name}")
     async def ws_terminal(websocket: WebSocket, name: str) -> None:
-        if name not in VALID_PROVIDERS:
+        if not orchestrator.has_provider(name):
+            await websocket.close(code=1008)
+            return
+        if orchestrator.get_provider_config(name).type != "cli_pty":
             await websocket.close(code=1008)
             return
         if not await _authenticate_ws(websocket):

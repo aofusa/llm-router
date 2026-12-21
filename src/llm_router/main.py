@@ -93,6 +93,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Hugging Face cache directory shared with huggingface-cli",
     )
     parser.add_argument(
+        "--providers-config",
+        default=None,
+        help="Path to providers.json (overrides ROUTER_PROVIDERS_CONFIG)",
+    )
+    parser.add_argument(
         "--no-auto-start",
         action="store_true",
         help="Do not automatically launch LLM CLI sessions on boot",
@@ -113,6 +118,8 @@ def cli_main(argv: list[str] | None = None) -> None:
         cfg.cli_model_path = args.model_path
     if args.hf_cache_dir:
         cfg.cli_hf_cache_dir = args.hf_cache_dir
+    if args.providers_config:
+        cfg.cli_providers_config = args.providers_config
 
     app = create_app(settings=cfg, auto_start_providers=not args.no_auto_start)
     uvicorn.run(app, host=cfg.router_host, port=cfg.router_port, log_level="info")

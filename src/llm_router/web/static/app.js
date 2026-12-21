@@ -82,13 +82,29 @@
     providerList.replaceChildren();
     authAlerts.replaceChildren();
 
+    // Dynamically rebuild terminal tabs for cli_pty providers
+    terminalTabs.replaceChildren();
+    const ptyProviders = providers.filter((p) => (p.provider_type || "cli_pty") === "cli_pty");
+    if (ptyProviders.length > 0 && !ptyProviders.some((p) => p.name === activeTerminal)) {
+      activeTerminal = ptyProviders[0].name;
+    }
+    ptyProviders.forEach((p) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.dataset.provider = p.name;
+      tab.className = p.name === activeTerminal ? "tab active" : "tab";
+      tab.textContent = p.name;
+      terminalTabs.appendChild(tab);
+    });
+
     providers.forEach((p, idx) => {
       const card = document.createElement("div");
       card.className = "provider-card";
 
       const left = document.createElement("div");
       const title = document.createElement("strong");
-      title.textContent = `${idx + 1}. ${p.name}`;
+      const typeLabel = p.provider_type && p.provider_type !== "cli_pty" ? ` [${p.provider_type}]` : "";
+      title.textContent = `${idx + 1}. ${p.name}${typeLabel}`;
       const badge = document.createElement("span");
       badge.className = `badge ${p.status}`;
       badge.textContent = p.status;
@@ -133,28 +149,30 @@
         }
       });
 
-      const loginBtn = document.createElement("button");
-      loginBtn.type = "button";
-      loginBtn.className = "warn";
-      loginBtn.textContent = "ログイン";
-      loginBtn.addEventListener("click", async () => {
-        try {
-          await apiFetch(`/api/v1/providers/${encodeURIComponent(p.name)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ action: "login" }),
-          });
-          selectTerminal(p.name);
-          await loadProviders();
-          showBanner(`${p.name} のログインフローを開始しました。`);
-        } catch (err) {
-          showBanner(String(err.message || err), true);
-        }
-      });
-
       actions.appendChild(upBtn);
       actions.appendChild(downBtn);
       actions.appendChild(toggleBtn);
-      actions.appendChild(loginBtn);
+
+      if ((p.provider_type || "cli_pty") === "cli_pty") {
+        const loginBtn = document.createElement("button");
+        loginBtn.type = "button";
+        loginBtn.className = "warn";
+        loginBtn.textContent = "ログイン";
+        loginBtn.addEventListener("click", async () => {
+          try {
+            await apiFetch(`/api/v1/providers/${encodeURIComponent(p.name)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ action: "login" }),
+            });
+            selectTerminal(p.name);
+            await loadProviders();
+            showBanner(`${p.name} のログインフローを開始しました。`);
+          } catch (err) {
+            showBanner(String(err.message || err), true);
+          }
+        });
+        actions.appendChild(loginBtn);
+      }
 
       card.appendChild(left);
       card.appendChild(actions);

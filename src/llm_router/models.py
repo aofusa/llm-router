@@ -49,6 +49,9 @@ class RouteDecision(BaseModel):
 
 class ProviderState(BaseModel):
     name: str
+    provider_type: str = "cli_pty"
+    fallback_only: bool = False
+    model: str | None = None
     enabled: bool = True
     priority_index: int = 0
     status: ProviderStatus = ProviderStatus.STARTING

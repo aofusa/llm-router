@@ -44,7 +44,7 @@ def create_mcp_server(orchestrator: RoutingOrchestrator) -> Any:
             await orchestrator.update_priority(priority)
         if enabled_map is not None:
             for name, flag in enabled_map.items():
-                if name in ("claude", "grok", "gemini"):
+                if orchestrator.has_provider(name):
                     await orchestrator.set_provider_enabled(name, bool(flag))
         return [p.model_dump(mode="json") for p in orchestrator.list_providers()]
 

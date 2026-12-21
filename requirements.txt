@@ -5,4 +5,5 @@ pydantic-settings>=2.6.0,<3.0.0
 pyte>=0.8.2,<1.0.0
 mcp>=1.6.0
 huggingface-hub>=0.27.0,<1.0.0
+httpx>=0.27.0,<1.0.0
 llama-cpp-python>=0.3.2,<1.0.0

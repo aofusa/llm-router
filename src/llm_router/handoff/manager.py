@@ -146,7 +146,7 @@ class HandoffManager:
         message: str,
         sender: str = "router",
     ) -> Path:
-        if target_provider not in VALID_PROVIDERS:
+        if not SAFE_ID_RE.fullmatch(target_provider):
             raise ValueError(f"Unsupported target provider: {target_provider!r}")
         inbox_dir = (self._shared_root / "inbox" / target_provider).resolve()
         if not inbox_dir.is_relative_to(self._shared_root):

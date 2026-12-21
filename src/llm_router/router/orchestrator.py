@@ -1,4 +1,4 @@
-"""Core routing orchestrator with priority selection, failover, and cross-model handoff."""
+"""Core routing orchestrator supporting CLI PTY, local_llamacpp, and openai_compatible providers."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from typing import Any
 
 from llm_router.auth.manager import AuthManager
-from llm_router.config import VALID_PROVIDERS, RouterSettings
+from llm_router.config import RouterSettings
 from llm_router.handoff.manager import HandoffManager
 from llm_router.models import (
     FailoverAttempt,
@@ -22,7 +23,16 @@ from llm_router.models import (
     TaskResult,
     utc_now,
 )
-from llm_router.providers.base import ProviderAdapter, create_provider_adapters
+from llm_router.providers.base import ProviderAdapter
+from llm_router.providers.claude import ClaudeAdapter
+from llm_router.providers.executors import LocalLlamaCppExecutor, OpenAICompatibleExecutor
+from llm_router.providers.gemini import GeminiAdapter
+from llm_router.providers.grok import GrokAdapter
+from llm_router.providers.registry import (
+    ProviderConfig,
+    ProvidersFileConfig,
+    load_providers_config,
+)
 from llm_router.router.local_llm import LocalRouterLLM, create_local_router_llm
 from llm_router.router.rule_detector import RuleDetector
 from llm_router.sessions.base import SessionBackend
@@ -44,8 +54,20 @@ def create_session_backend(settings: RouterSettings) -> SessionBackend:
     )
 
 
+def _adapter_for_config(cfg: ProviderConfig) -> ProviderAdapter:
+    if cfg.adapter == "claude" or cfg.id == "claude":
+        return ClaudeAdapter(cfg.command or "claude")
+    if cfg.adapter == "grok" or cfg.id == "grok":
+        return GrokAdapter(cfg.command or "grok")
+    if cfg.adapter == "gemini" or cfg.id == "gemini":
+        return GeminiAdapter(cfg.command or "agy")
+    ad = ProviderAdapter(cfg.command or cfg.id)
+    ad.name = cfg.id
+    return ad
+
+
 class RoutingOrchestrator:
-    """Coordinates persistent CLI sessions, local LLM routing, failover, and handoffs."""
+    """Coordinates persistent CLI sessions, local LLM execution, external HTTP providers, failover, and handoffs."""
 
     def __init__(
         self,
@@ -53,23 +75,74 @@ class RoutingOrchestrator:
         backend: SessionBackend | None = None,
         adapters: dict[str, ProviderAdapter] | None = None,
         local_llm: LocalRouterLLM | None = None,
+        providers_config: ProvidersFileConfig | None = None,
     ) -> None:
         self.settings = settings
         self.settings.ensure_directories()
         self.backend = backend or create_session_backend(settings)
-        self.adapters = adapters or create_provider_adapters(settings)
         self.rule_detector = RuleDetector()
         self.local_llm = local_llm or create_local_router_llm(settings)
         self.handoff = HandoffManager(settings.state_path, settings.workspace_path)
+
+        # Build provider registry:
+        # 1. Explicit providers_config if supplied
+        # 2. Explicit adapters dict (unit/integration test injection compatibility)
+        # 3. load_providers_config(settings) -> providers.json if present, else local functiongemma only
+        if providers_config is not None:
+            pfile = providers_config
+        elif adapters is not None:
+            pfile = ProvidersFileConfig(
+                version=1,
+                default_priority=list(adapters.keys()),
+                providers=[
+                    ProviderConfig(
+                        id=k,
+                        type="cli_pty",
+                        enabled=settings.get_enabled_map().get(k, True),
+                        command=" ".join(v.build_start_command()),
+                        adapter=k if k in ("claude", "grok", "gemini") else "generic",
+                    )
+                    for k, v in adapters.items()
+                ],
+            )
+        else:
+            pfile = load_providers_config(settings)
+
+        self._provider_configs: dict[str, ProviderConfig] = {p.id: p for p in pfile.providers}
+        self.adapters: dict[str, ProviderAdapter] = {}
+        self._local_executors: dict[str, LocalLlamaCppExecutor] = {}
+        self._http_executors: dict[str, OpenAICompatibleExecutor] = {}
+
+        for pcfg in pfile.providers:
+            if pcfg.type == "cli_pty":
+                if adapters and pcfg.id in adapters:
+                    self.adapters[pcfg.id] = adapters[pcfg.id]
+                else:
+                    self.adapters[pcfg.id] = _adapter_for_config(pcfg)
+            elif pcfg.type == "local_llamacpp":
+                self._local_executors[pcfg.id] = LocalLlamaCppExecutor(pcfg, settings)
+            elif pcfg.type in ("openai_compatible", "anthropic_http"):
+                self._http_executors[pcfg.id] = OpenAICompatibleExecutor(pcfg, settings)
+
         self.auth = AuthManager(settings, self.adapters, self.backend, self._emit_event)
 
-        dyn = settings.load_dynamic_config()
+        default_priority = list(pfile.default_priority) or [p.id for p in pfile.providers]
+        default_enabled = {p.id: p.enabled for p in pfile.providers}
+        dyn = settings.load_dynamic_config(
+            default_priority=default_priority,
+            default_enabled=default_enabled,
+        )
         self._priority: list[str] = list(dyn.priority)
         self._states: dict[str, ProviderState] = {}
         for idx, name in enumerate(self._priority):
-            enabled = dyn.enabled.get(name, True)
+            pcfg = self._provider_configs[name]
+            enabled = dyn.enabled.get(name, pcfg.enabled)
+            model_label = pcfg.model or (pcfg.model_preset if pcfg.type == "local_llamacpp" else None)
             self._states[name] = ProviderState(
                 name=name,
+                provider_type=pcfg.type,
+                fallback_only=pcfg.fallback_only,
+                model=model_label,
                 enabled=enabled,
                 priority_index=idx,
                 status=ProviderStatus.STARTING if enabled else ProviderStatus.DISABLED,
@@ -79,7 +152,17 @@ class RoutingOrchestrator:
         self._session_last_provider: dict[str, str] = {}
         self._tasks: dict[str, TaskResult] = {}
         self._event_subscribers: set[asyncio.Queue[RouterEvent]] = set()
+        self._integration_adapters: list[Any] = []
         self._started = False
+
+    def register_integration_adapter(self, adapter: Any) -> None:
+        self._integration_adapters.append(adapter)
+
+    def has_provider(self, name: str) -> bool:
+        return name in self._states
+
+    def get_provider_config(self, name: str) -> ProviderConfig:
+        return self._provider_configs[name]
 
     async def startup(self, auto_start_providers: bool = True) -> None:
         if self._started:
@@ -92,18 +175,49 @@ class RoutingOrchestrator:
                     st.status = ProviderStatus.DISABLED
                     continue
                 await self.start_provider(name)
+        for integ in self._integration_adapters:
+            try:
+                await integ.startup(self)
+            except Exception as exc:
+                logger.warning("Integration adapter startup failed: %s", exc)
 
     async def shutdown(self) -> None:
+        for integ in self._integration_adapters:
+            try:
+                await integ.shutdown()
+            except Exception:
+                pass
         await self.auth.stop_all()
         await self.backend.stop_all()
         self._started = False
 
     async def start_provider(self, provider: str) -> ProviderState:
         st = self._states[provider]
-        adapter = self.adapters[provider]
+        pcfg = self._provider_configs[provider]
         if not st.enabled:
             st.status = ProviderStatus.DISABLED
             return st
+
+        if pcfg.type == "local_llamacpp":
+            exec_obj = self._local_executors[provider]
+            loaded = await asyncio.to_thread(exec_obj.load)
+            st.status = ProviderStatus.READY if loaded else ProviderStatus.ERROR
+            st.last_error = None if loaded else f"Local model '{pcfg.model_preset}' not found"
+            st.updated_at = utc_now()
+            return st
+
+        if pcfg.type in ("openai_compatible", "anthropic_http"):
+            if pcfg.base_url and pcfg.model:
+                st.status = ProviderStatus.READY
+                st.last_error = None
+            else:
+                st.status = ProviderStatus.ERROR
+                st.last_error = "Missing base_url or model in provider config"
+            st.updated_at = utc_now()
+            return st
+
+        # cli_pty provider
+        adapter = self.adapters[provider]
         if not adapter.is_binary_available():
             st.status = ProviderStatus.ERROR
             st.last_error = f"CLI binary not found: {adapter.build_start_command()[0]}"
@@ -129,7 +243,8 @@ class RoutingOrchestrator:
         return st
 
     async def restart_provider(self, provider: str) -> ProviderState:
-        await self.backend.stop(provider)
+        if self._provider_configs[provider].type == "cli_pty":
+            await self.backend.stop(provider)
         return await self.start_provider(provider)
 
     def list_providers(self) -> list[ProviderState]:
@@ -143,8 +258,9 @@ class RoutingOrchestrator:
         return self._states[provider]
 
     async def update_priority(self, new_priority: list[str]) -> list[ProviderState]:
-        cleaned = [p.strip().lower() for p in new_priority if p.strip().lower() in VALID_PROVIDERS]
-        for p in VALID_PROVIDERS:
+        known = set(self._states.keys())
+        cleaned = [p.strip().lower() for p in new_priority if p.strip().lower() in known]
+        for p in self._priority:
             if p not in cleaned:
                 cleaned.append(p)
         self._priority = list(dict.fromkeys(cleaned))
@@ -165,7 +281,8 @@ class RoutingOrchestrator:
         st.updated_at = utc_now()
         if not enabled:
             st.status = ProviderStatus.DISABLED
-            await self.backend.stop(provider)
+            if self._provider_configs[provider].type == "cli_pty":
+                await self.backend.stop(provider)
         else:
             st.status = ProviderStatus.STARTING
             await self.start_provider(provider)
@@ -182,7 +299,7 @@ class RoutingOrchestrator:
     def _persist_dynamic_config(self) -> None:
         cfg = RuntimeDynamicConfig(
             priority=list(self._priority),
-            enabled={name: self._states[name].enabled for name in VALID_PROVIDERS},
+            enabled={name: self._states[name].enabled for name in self._states},
         )
         self.settings.save_dynamic_config(cfg)
 
@@ -197,7 +314,9 @@ class RoutingOrchestrator:
 
     def _candidate_order(self, preferred_provider: str | None = None) -> list[str]:
         self._refresh_cooldowns()
-        order = list(self._priority)
+        primary = [p for p in self._priority if not self._provider_configs[p].fallback_only]
+        fallbacks = [p for p in self._priority if self._provider_configs[p].fallback_only]
+        order = primary + fallbacks
         if preferred_provider and preferred_provider in order:
             order.remove(preferred_provider)
             order.insert(0, preferred_provider)
@@ -229,6 +348,8 @@ class RoutingOrchestrator:
 
             for provider in self._candidate_order(preferred_provider):
                 st = self._states[provider]
+                pcfg = self._provider_configs[provider]
+
                 if not st.enabled or st.status == ProviderStatus.DISABLED:
                     attempts.append(FailoverAttempt(provider=provider, status="skipped", reason="disabled"))
                     continue
@@ -238,14 +359,20 @@ class RoutingOrchestrator:
                     )
                     continue
                 if st.status == ProviderStatus.AUTH_REQUIRED:
-                    recovered = await self.auth.attempt_auto_reauth(provider, st)
-                    if not recovered:
+                    if pcfg.type == "cli_pty":
+                        recovered = await self.auth.attempt_auto_reauth(provider, st)
+                        if not recovered:
+                            attempts.append(
+                                FailoverAttempt(provider=provider, status="skipped", reason="auth_required")
+                            )
+                            continue
+                    else:
                         attempts.append(
                             FailoverAttempt(provider=provider, status="skipped", reason="auth_required")
                         )
                         continue
 
-                if not self.backend.is_alive(provider):
+                if pcfg.type == "cli_pty" and not self.backend.is_alive(provider):
                     await self.start_provider(provider)
                     if st.status != ProviderStatus.READY:
                         attempts.append(
@@ -257,7 +384,6 @@ class RoutingOrchestrator:
                         )
                         continue
 
-                # Determine whether we are handing off across providers
                 effective_prompt = prompt
                 if prev_provider and prev_provider != provider:
                     summary = await self.local_llm.summarize_handoff(
@@ -275,7 +401,7 @@ class RoutingOrchestrator:
                     )
                     handoff_used = True
 
-                output_text, decision = await self._execute_on_provider(provider, effective_prompt)
+                output_text, decision = await self._execute_on_provider(provider, sid, effective_prompt)
                 if decision.action == RouteAction.COMPLETE:
                     self._session_last_provider[sid] = provider
                     self.handoff.record_turn(
@@ -304,6 +430,7 @@ class RoutingOrchestrator:
                             payload={"handoff_used": handoff_used},
                         )
                     )
+                    await self._notify_task_completed(result)
                     return result
 
                 # Handle failover transitions
@@ -326,13 +453,18 @@ class RoutingOrchestrator:
                     )
                     st.updated_at = utc_now()
                 elif decision.action == RouteAction.FAILOVER_AUTH:
-                    await self.auth.mark_auth_required(
-                        provider=provider,
-                        state=st,
-                        reason=decision.reason,
-                        auth_url=decision.auth_hint,
-                        device_code=decision.device_code,
-                    )
+                    if pcfg.type == "cli_pty":
+                        await self.auth.mark_auth_required(
+                            provider=provider,
+                            state=st,
+                            reason=decision.reason,
+                            auth_url=decision.auth_hint,
+                            device_code=decision.device_code,
+                        )
+                    else:
+                        st.status = ProviderStatus.AUTH_REQUIRED
+                        st.last_error = decision.reason
+                        st.updated_at = utc_now()
                 else:
                     st.status = ProviderStatus.ERROR
                     st.last_error = decision.reason
@@ -348,7 +480,6 @@ class RoutingOrchestrator:
                     )
                 )
 
-            # All providers exhausted
             result.status = "failed"
             result.attempts = attempts
             result.handoff_used = handoff_used
@@ -358,13 +489,29 @@ class RoutingOrchestrator:
             return result
 
     async def _execute_on_provider(
-        self, provider: str, prompt: str
+        self, provider: str, session_id: str, prompt: str
     ) -> tuple[str, RouteDecision]:
         st = self._states[provider]
-        adapter = self.adapters[provider]
+        pcfg = self._provider_configs[provider]
         st.status = ProviderStatus.BUSY
         st.updated_at = utc_now()
 
+        if pcfg.type == "local_llamacpp":
+            output, decision = await self._local_executors[provider].execute(session_id, prompt)
+            if decision.action == RouteAction.COMPLETE:
+                st.status = ProviderStatus.READY
+                st.updated_at = utc_now()
+            return output, decision
+
+        if pcfg.type in ("openai_compatible", "anthropic_http"):
+            output, decision = await self._http_executors[provider].execute(session_id, prompt)
+            if decision.action == RouteAction.COMPLETE:
+                st.status = ProviderStatus.READY
+                st.updated_at = utc_now()
+            return output, decision
+
+        # cli_pty execution
+        adapter = self.adapters[provider]
         before = await self.backend.read_recent_output(provider, max_bytes=self.settings.router_max_output_bytes)
         before_len = len(before)
 
@@ -402,7 +549,6 @@ class RoutingOrchestrator:
             alive = self.backend.is_alive(provider)
             exit_code = self.backend.get_exit_code(provider)
 
-            # Fast deterministic check during streaming
             early = self.rule_detector.evaluate(
                 adapter=adapter,
                 output_text=delta,
@@ -413,7 +559,6 @@ class RoutingOrchestrator:
             if early is not None:
                 return delta.strip(), early
 
-            # Check prompt ready + brief settle window
             idle_elapsed = now - last_change_time
             if delta.strip() and adapter.detect_prompt_ready(delta) and idle_elapsed >= 0.25:
                 break
@@ -437,7 +582,6 @@ class RoutingOrchestrator:
         if rule_decision is not None:
             return last_delta.strip(), rule_decision
 
-        # Stage-2 local LLM verification
         llm_decision = await self.local_llm.classify_output(
             provider=provider,
             prompt_sent=prompt,
@@ -466,12 +610,28 @@ class RoutingOrchestrator:
     def get_task(self, task_id: str) -> TaskResult | None:
         return self._tasks.get(task_id)
 
+    async def _notify_task_completed(self, result: TaskResult) -> None:
+        for integ in self._integration_adapters:
+            fn = getattr(integ, "on_task_completed", None)
+            if callable(fn):
+                try:
+                    await fn(result)
+                except Exception as exc:
+                    logger.warning("Integration adapter on_task_completed failed: %s", exc)
+
     async def _emit_event(self, event: RouterEvent) -> None:
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(event)
             except asyncio.QueueFull:
                 pass
+        for integ in self._integration_adapters:
+            fn = getattr(integ, "on_event", None)
+            if callable(fn):
+                try:
+                    await fn(event)
+                except Exception as exc:
+                    logger.warning("Integration adapter on_event failed: %s", exc)
 
     async def subscribe_events(self) -> AsyncIterator[RouterEvent]:
         q: asyncio.Queue[RouterEvent] = asyncio.Queue(maxsize=128)
