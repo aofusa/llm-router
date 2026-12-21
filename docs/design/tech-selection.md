@@ -115,3 +115,21 @@
 | `google/functiongemma-270m-it` | Google公式オリジナル | `model.safetensors` (511.4 MB), `tiny_garden.litertlm` (275.1 MB) | **必須 (`gated: manual`)** | 不可（GGUF未配布。PyTorch導入または自前GGUF変換が必要） | 自前変換・厳格ポリシー時の選択肢（`--model-path` で対応可） |
 | `unsloth/functiongemma-270m-it-GGUF` | サードパーティ (Unsloth) によるGGUF変換 | `functiongemma-270m-it-Q4_K_M.gguf` (241.4 MB) ほか多数 | 不要 (`gated: False`) | そのまま可 | 代替候補（`ggml-org` `q8_0` との差は36.7MBのみ） |
 
+---
+
+## 7. Amazon Linux 2023 コンテナ実測ベンチマーク結果（CPU専用・テキストオンリー）
+
+Amazon Linux 2023（Python 3.12.16, `llama-cpp-python` 0.3.38 プリビルドwheel, CPU専用 `n_gpu_layers=0`, Linux ARM64 コンテナ）上でウォームアップ後に3回計測した実測値は以下の通りである。
+
+| 計測項目 | `functiongemma` (`ggml-org` `q8_0`, 278.1 MB) | `gemma4:e2b` (`ggml-org` `Q4_0`, 2709.8 MB, テキストオンリー) |
+|---|---|---|
+| 重み解決元 (`local_llm_source`) | `bundled_cache`（コンテナ同梱） | `hf_cache`（コンテナ非同梱・共有HFキャッシュ自動解決） |
+| コンテナ全体メモリRSS (`docker stats`) | **174.9 MiB から 298.0 MiB** | **512.9 MiB から 536.6 MiB**（`mmap` + mmproj非ロード効果） |
+| ルーティングJSON判定レイテンシ（3回中央値 / 範囲） | **2629.0 ms** (2608.6 から 2680.0 ms, 2スレッド) | **3058.7 ms** (3043.7 から 3312.2 ms, 4スレッド) |
+| クォータ超過エラー分類結果（3回一致） | `failover_error` (`conf=0.90`) | **`failover_rate_limit` (`conf=0.95`)** |
+| `POST /api/v1/tasks` ライブ応答時間 | 約 **0.27 秒**（ツール特化のため汎用会話は制限あり） | 約 **1.47 秒**（自然な日本語応答を生成） |
+
+### 実測からの知見
+- `functiongemma` はコンテナ同梱時のイメージ増加が約 278 MB、常駐RSS 300 MiB 未満であり、最小リソース環境での即時スピンアップに適する。
+- `gemma4:e2b` はテキストオンリーGGUF（mmproj非ロード）+ `mmap` により常駐RSS 約 537 MiB に収まり、クォータ超過等の自然言語エラー分類精度（`failover_rate_limit`, `conf=0.95`）および日本語タスク応答・ハンドオフ要約品質ともに実用レベルであることを確認した。
+
