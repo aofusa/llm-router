@@ -82,3 +82,15 @@ def test_hooks() -> None:
     assert not is_external_write("mcp__claude_ai_Slack__slack_search_public", {})
     assert is_external_write("mcp__x__frobnicate", {})
     assert is_external_write("Bash", {"command": "gh issue create"}) and not is_external_write("Bash", {"command": "ls"})
+
+
+def test_shrinking_the_terminal_keeps_lines() -> None:
+    from llm_router.sessions.pty_backend import _Screen
+
+    scr = _Screen(20, 6, history=100)
+    pyte.ByteStream(scr).feed(b"\r\n".join(b"line%d" % i for i in range(5)))
+    scr.resize(3, 20)
+    assert list(scr.past) == ["line0", "line1"] and [x.rstrip() for x in scr.display] == ["line2", "line3", "line4"]
+    scr.resize(6, 10)
+    pyte.ByteStream(scr).feed(b"!")
+    assert scr.display[2].rstrip() == "line4!"

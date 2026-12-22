@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -41,7 +42,7 @@ from llm_router.router.local_llm import LocalRouterLLM, create_local_router_llm
 from llm_router.router.panes import Attempt, PaneManager, Turn, describe
 from llm_router.router.rule_detector import RuleDetector
 from llm_router.sessions.base import SessionBackend
-from llm_router.sessions.pty_backend import NativePtyBackend
+from llm_router.sessions.pty_backend import PRIVATE_ENV, NativePtyBackend
 from llm_router.sessions.tmux_backend import TmuxBackend
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,9 @@ class HostPlace:
 
     def __init__(self, workspace: Path) -> None:
         self.workspace = workspace
+
+    def base_env(self) -> dict[str, str]:
+        return {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
 
     def wrap(self, command: list[str], env: dict[str, str], cwd: str) -> tuple[list[str], dict[str, str]]:
         return command, env
@@ -180,6 +184,14 @@ class RoutingOrchestrator:
 
     def register_integration_adapter(self, adapter: Any) -> None:
         self._integration_adapters.append(adapter)
+
+    @property
+    def provider_configs(self) -> dict[str, ProviderConfig]:
+        return self._provider_configs
+
+    @property
+    def provider_states(self) -> dict[str, ProviderState]:
+        return self._states
 
     def has_provider(self, name: str) -> bool:
         return name in self._states

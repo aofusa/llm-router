@@ -93,6 +93,20 @@ class _Screen(pyte.HistoryScreen):
             self.past.append(_line_text(self.buffer[top], self.columns))
         super().index()
 
+    def resize(self, lines: int | None = None, columns: int | None = None) -> None:
+        """縮めるときは、下の空きを先に使い、あふれた上の行は流れた行として残す(pyte は上から捨てる)。"""
+        rows = lines or self.lines
+        if rows < self.lines:
+            self.margins = None
+            while self.cursor.y >= rows:
+                y, self.cursor.y = self.cursor.y, self.lines - 1
+                self.index()
+                self.cursor.y = y - 1
+            for y in range(rows, self.lines):
+                self.buffer.pop(y, None)
+            self.lines = rows
+        super().resize(rows, columns)
+
     def erase_in_display(self, how: int = 0, *args: object, **kwargs: object) -> None:
         super().erase_in_display(how, *args, **kwargs)
         if how == 3:
@@ -350,11 +364,8 @@ class NativePtyBackend:
         sess.closed = True
 
         if sess.socket_server is not None:
+            # つないでいる端末が残っていても待たない(wait_closed は全員が離れるまで戻らない)
             sess.socket_server.close()
-            try:
-                await sess.socket_server.wait_closed()
-            except Exception:
-                pass
         if sess.socket_path.exists():
             try:
                 sess.socket_path.unlink()

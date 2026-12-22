@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
@@ -16,8 +16,20 @@ from llm_router.config import VALID_PROVIDERS
 from llm_router.models import ProviderStatus, TaskRequest
 from llm_router.router.orchestrator import RoutingOrchestrator
 
+if TYPE_CHECKING:
+    from llm_router.accounts import Accounts
+
 
 class LoginSessionRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+
+class UserLoginRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class SetupRequest(UserLoginRequest):
     token: str = Field(min_length=1, max_length=512)
 
 
@@ -39,6 +51,7 @@ class SharedMessageRequest(BaseModel):
 def build_api_router(
     orchestrator: RoutingOrchestrator,
     auth_store: AuthSessionStore,
+    accounts: Accounts | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -62,19 +75,47 @@ def build_api_router(
             "providers_ready": [p.name for p in providers if p.status == ProviderStatus.READY],
         }
 
+    @router.get("/api/v1/auth/state")
+    async def auth_state() -> dict[str, bool]:
+        return {"accounts": accounts is not None, "setup": accounts is not None and accounts.needs_setup()}
+
+    if accounts is not None:
+
+        @router.post("/api/v1/auth/login")
+        async def login_user(payload: UserLoginRequest, response: Response) -> dict[str, str]:
+            user = await accounts.verify(payload.name, payload.password)
+            if user is None:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="利用者名かパスワードが違います")
+            return {"status": "authenticated", "csrf_token": auth_store.create_session(response, user["id"])}
+
+        @router.post("/api/v1/auth/setup")
+        async def setup_admin(payload: SetupRequest, response: Response) -> dict[str, str]:
+            if not auth_store.verify_bearer(payload.token):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API トークンが違います")
+            try:
+                user = await accounts.setup(payload.name, payload.password)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"status": "authenticated", "csrf_token": auth_store.create_session(response, user["id"])}
+
     @router.post("/api/v1/auth/session")
     async def login_session(payload: LoginSessionRequest, response: Response) -> dict[str, str]:
+        if accounts is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="利用者名とパスワードでサインインしてください")
         if not auth_store.verify_bearer(payload.token):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API token")
         csrf = auth_store.create_session(response)
         return {"status": "authenticated", "csrf_token": csrf}
 
-    @router.post("/api/v1/auth/logout", dependencies=[Depends(require_auth)])
+    def require_any(request: Request) -> None:
+        auth_store.authenticate_request(request, shared=False)
+
+    @router.post("/api/v1/auth/logout", dependencies=[Depends(require_any)])
     async def logout_session(request: Request, response: Response) -> dict[str, str]:
         auth_store.clear_session(request, response)
         return {"status": "logged_out"}
 
-    @router.get("/api/v1/auth/me", dependencies=[Depends(require_auth)])
+    @router.get("/api/v1/auth/me", dependencies=[Depends(require_any)])
     async def auth_me() -> dict[str, str]:
         return {"status": "authenticated"}
 
@@ -177,6 +218,8 @@ def build_api_router(
         if auth_header.lower().startswith("bearer "):
             if auth_store.verify_bearer(auth_header[7:].strip()):
                 return True
+        if auth_store.accounts:
+            return False
         sid = websocket.cookies.get(SESSION_COOKIE_NAME)
         return auth_store.validate_cookie_session(sid) is not None
 

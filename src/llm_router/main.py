@@ -7,17 +7,22 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from llm_router import __version__
+from llm_router.api.chat_routes import build_chat_router
 from llm_router.api.mcp_server import create_mcp_server
 from llm_router.api.routes import build_api_router
 from llm_router.api.security import (
+    SESSION_COOKIE_NAME,
     AuthSessionStore,
     SecurityHeadersMiddleware,
     SlidingWindowRateLimiter,
 )
+from llm_router.chat.engine import Engine
+from llm_router.chat.hub import Hub
 from llm_router.config import RouterSettings
 from llm_router.logging_utils import configure_logging
 from llm_router.router.orchestrator import RoutingOrchestrator
@@ -36,6 +41,26 @@ def create_app(
     orch = orchestrator or RoutingOrchestrator(cfg)
     auth_store = AuthSessionStore(api_token=token, cookie_secure=cfg.router_cookie_secure)
 
+    hub = Hub(orch)
+
+    accounts = None
+    if cfg.router_accounts_enabled:
+        # 無効なら、この部分も必要なライブラリも読み込まない
+        from llm_router.accounts import Accounts
+
+        accounts = Accounts(orch.db, cfg, hub)
+        auth_store.accounts = True
+
+    async def engine_of(request: Request) -> Engine:
+        uid = auth_store.authenticate_request(request, shared=False)
+        if accounts is None or not uid:
+            return await hub.host()
+        user = accounts.user(uid)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        request.state.user = user
+        return await accounts.engine(user)
+
     mcp = create_mcp_server(orch)
     try:
         mcp_app = mcp.streamable_http_app(streamable_http_path="/")
@@ -47,11 +72,12 @@ def create_app(
         await orch.startup(auto_start_providers=auto_start_providers)
         async with mcp.session_manager.run():
             yield
+        await hub.stop()
         await orch.shutdown()
 
     app = FastAPI(
         title="llm-router",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -65,15 +91,27 @@ def create_app(
     app.state.orchestrator = orch
     app.state.auth_store = auth_store
 
-    app.include_router(build_api_router(orch, auth_store))
+    app.state.hub = hub
+
+    app.include_router(build_api_router(orch, auth_store, accounts))
+    app.include_router(build_chat_router(engine_of, auth_store, accounts))
     app.mount("/mcp", mcp_app)
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
         @app.get("/", include_in_schema=False)
+        async def index(request: Request) -> Response:
+            if auth_store.validate_cookie_session(request.cookies.get(SESSION_COOKIE_NAME)):
+                return RedirectResponse("/app/", status_code=303)
+            return FileResponse(str(STATIC_DIR / "login.html"))
+
+        @app.get("/dashboard", include_in_schema=False)
         async def dashboard_index() -> FileResponse:
+            """これまでの管理画面(REST API の状態確認用)。"""
             return FileResponse(str(STATIC_DIR / "index.html"))
+
+        app.mount("/app", StaticFiles(directory=str(STATIC_DIR / "ui"), html=True), name="ui")
 
     return app
 
@@ -122,7 +160,7 @@ def cli_main(argv: list[str] | None = None) -> None:
         cfg.cli_providers_config = args.providers_config
 
     app = create_app(settings=cfg, auto_start_providers=not args.no_auto_start)
-    uvicorn.run(app, host=cfg.router_host, port=cfg.router_port, log_level="info")
+    uvicorn.run(app, host=cfg.router_host, port=cfg.router_port, log_level="info", timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

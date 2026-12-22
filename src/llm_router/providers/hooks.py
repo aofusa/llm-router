@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ HOOK_SCRIPT = Path(__file__).resolve().parent.parent / "hook_client.py"
 
 def hook_settings() -> dict[str, Any]:
     """シェルを挟まない args 形式で、引用符の崩れを避ける。"""
-    entry = [{"hooks": [{"type": "command", "command": sys.executable, "args": ["-I", "-S", str(HOOK_SCRIPT)], "timeout": 20}]}]
+    entry = [{"hooks": [{"type": "command", "command": os.path.realpath(sys.executable), "args": ["-I", "-S", str(HOOK_SCRIPT)], "timeout": 20}]}]
     return {"hooks": {e: entry for e in EVENTS}}
 
 

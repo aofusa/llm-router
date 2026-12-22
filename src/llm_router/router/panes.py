@@ -40,6 +40,7 @@ class Place(Protocol):
     def owner(self) -> str: ...
     @property
     def workspace(self) -> Path: ...
+    def base_env(self) -> dict[str, str]: ...
     def wrap(self, command: list[str], env: dict[str, str], cwd: str) -> tuple[list[str], dict[str, str]]: ...
 
 
@@ -79,6 +80,8 @@ class Turn:
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     hooks: asyncio.Queue[HookEvent] = field(default_factory=asyncio.Queue)
     approval: Approval | None = None
+    # 依頼を CLI に送ったか。それより前に届いた知らせは、利用者が端末から行ったやり取りのもの
+    sent: bool = False
     message_id: str = ""
     on_text: Callable[[str], None] = lambda _t: None
     on_tool: Callable[[str, str], None] = lambda _n, _s: None
@@ -233,6 +236,7 @@ class PaneManager:
     async def attempt(self, r: Resident, prompt: str, turn: Turn, *, settle: float, idle: float, total: float | None = None) -> Attempt:
         """依頼を渡し、応答が終わるまで待つ。`settle` はフックがないときに完了とみなす静けさの長さ。"""
         turn.hooks = asyncio.Queue()
+        turn.sent = False
         r.turn = turn
         try:
             return await self._attempt(r, guard_leading(sanitize(prompt)), turn, settle, idle, total)
@@ -292,6 +296,8 @@ class PaneManager:
         else:
             return False
         await asyncio.sleep(0.1)
+        if r.turn:
+            r.turn.sent = True
         await self.backend.send_raw(r.pane, b"\r")
         return True
 
@@ -475,7 +481,7 @@ class PaneManager:
             return None
         r.hooks_seen = True
         ev = parse_hook(payload)
-        if r.turn:
+        if r.turn and r.turn.sent:
             r.turn.hooks.put_nowait(ev)
         else:
             self.on_terminal(r, ev)

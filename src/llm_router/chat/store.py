@@ -298,7 +298,9 @@ class Store:
 
     def save_cli_session(self, cid: str, provider: str, session_id: str, last_seq: int = 0) -> None:
         old = self.cli_session(cid, provider)
-        turns = (old["turns"] if old and old["session_id"] == session_id else 0) + 1
+        same = old if old and old["session_id"] == session_id else None
+        turns = (same["turns"] if same else 0) + 1
+        last_seq = max(last_seq, same["last_seq"] if same else 0)
         self.db.run(
             "INSERT INTO cli_sessions(owner,conversation_id,provider,session_id,turns,last_seq) VALUES(?,?,?,?,?,?)"
             " ON CONFLICT(owner,conversation_id,provider) DO UPDATE SET"

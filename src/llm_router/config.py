@@ -72,6 +72,10 @@ class RouterSettings(BaseSettings):
 
     # Chat history (SQLite under ROUTER_STATE_DIR unless a PostgreSQL URL is given)
     database_url: str = Field(default="", alias="DATABASE_URL")
+    # Optional accounts (off by default; changing it needs a restart)
+    router_accounts_enabled: bool = Field(default=False, alias="ROUTER_ACCOUNTS_ENABLED")
+    router_accounts_isolation: Literal["bwrap", "none"] = Field(default="bwrap", alias="ROUTER_ACCOUNTS_ISOLATION")
+    router_accounts_sandbox_ro: str = Field(default="", alias="ROUTER_ACCOUNTS_SANDBOX_RO")
     router_max_resident: int = Field(default=3, ge=1, le=100, alias="ROUTER_MAX_RESIDENT")
 
     # Timeouts / limits

@@ -20,6 +20,8 @@ SESSION_TTL_SEC = 3600 * 8
 class _SessionRecord:
     csrf_token: str
     expires_at: float
+    # アカウント機能が有効なときの利用者。無効なら空
+    user: str = ""
 
 
 class AuthSessionStore:
@@ -28,6 +30,8 @@ class AuthSessionStore:
     def __init__(self, api_token: str, cookie_secure: bool = False) -> None:
         self._api_token = api_token
         self._cookie_secure = cookie_secure
+        # アカウント機能が有効か。有効なら、利用者のセッションで REST API・MCP・共有の端末は使えない
+        self.accounts = False
         self._sessions: dict[str, _SessionRecord] = {}
 
     def verify_bearer(self, token: str) -> bool:
@@ -35,13 +39,14 @@ class AuthSessionStore:
             return False
         return hmac.compare_digest(token.encode("utf-8"), self._api_token.encode("utf-8"))
 
-    def create_session(self, response: Response) -> str:
+    def create_session(self, response: Response, user: str = "") -> str:
         self._prune_expired()
         sid = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(24)
         self._sessions[sid] = _SessionRecord(
             csrf_token=csrf,
             expires_at=time.monotonic() + SESSION_TTL_SEC,
+            user=user,
         )
         response.set_cookie(
             key=SESSION_COOKIE_NAME,
@@ -62,6 +67,9 @@ class AuthSessionStore:
             path="/",
         )
         return csrf
+
+    def drop_user(self, user: str) -> None:
+        self._sessions = {k: v for k, v in self._sessions.items() if v.user != user}
 
     def clear_session(self, request: Request, response: Response) -> None:
         sid = request.cookies.get(SESSION_COOKIE_NAME)
@@ -87,13 +95,17 @@ class AuthSessionStore:
         for k in expired:
             self._sessions.pop(k, None)
 
-    def authenticate_request(self, request: Request, require_csrf_on_mutation: bool = True) -> None:
-        """Authenticate via Authorization Bearer header OR HttpOnly session cookie (+ CSRF)."""
+    def authenticate_request(self, request: Request, require_csrf_on_mutation: bool = True, shared: bool = True) -> str:
+        """Authenticate via Authorization Bearer header OR HttpOnly session cookie (+ CSRF).
+
+        Returns the user id of the session (empty for the API token). `shared` marks the endpoints that act on
+        the CLIs of the server itself; accounts must not reach them.
+        """
         auth_header = request.headers.get("authorization", "")
         if auth_header.lower().startswith("bearer "):
             token = auth_header[7:].strip()
             if self.verify_bearer(token):
-                return
+                return ""
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid bearer token")
 
         sid = request.cookies.get(SESSION_COOKIE_NAME)
@@ -105,6 +117,9 @@ class AuthSessionStore:
             csrf_header = request.headers.get("x-csrf-token", "")
             if not csrf_header or not hmac.compare_digest(csrf_header, rec.csrf_token):
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token")
+        if self.accounts and (shared or not rec.user):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint needs the API token")
+        return rec.user
 
 
 class SlidingWindowRateLimiter:
@@ -134,10 +149,23 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self._limiter = rate_limiter
         self._auth_store = auth_store
+        self._ui_limiter = SlidingWindowRateLimiter(max_requests=6000)
+        self._login_limiter = SlidingWindowRateLimiter(max_requests=20)
+
+    def _known(self, request: Request) -> bool:
+        return self._auth_store is not None and self._auth_store.validate_cookie_session(request.cookies.get(SESSION_COOKIE_NAME)) is not None
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[no-untyped-def]
         client_ip = request.client.host if request.client else "unknown"
-        if not self._limiter.allow(client_ip):
+        path = request.url.path
+        if path.startswith(("/app", "/static")) or (path.startswith(("/api/v1/rpc/", "/api/v1/events")) and self._known(request)):
+            # 画面の部品と、サインイン済みの端末入力は 1 文字ずつ届くので多めに許す
+            limiter = self._ui_limiter
+        elif path in ("/api/v1/auth/session", "/api/v1/auth/login", "/api/v1/auth/setup"):
+            limiter = self._login_limiter
+        else:
+            limiter = self._limiter
+        if not limiter.allow(client_ip):
             return Response(content='{"detail":"Rate limit exceeded"}', status_code=429, media_type="application/json")
 
         if self._auth_store is not None and request.url.path.startswith("/mcp"):
@@ -151,8 +179,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 )
 
         response: Response = await call_next(request)
+        # 端末の表示部品(xterm)だけは、その場で作るスタイルを必要とする
+        inline = " 'unsafe-inline'" if path.startswith("/app") else ""
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            f"default-src 'self'; script-src 'self'; style-src 'self'{inline}; img-src 'self' data: blob:; "
             "connect-src 'self' ws: wss:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"

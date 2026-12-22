@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm-router</title>
+<link rel="stylesheet" href="/static/login.css">
+<script type="module" src="/static/login.js"></script>
+</head>
+<body>
+<main>
+  <h1>llm-router</h1>
+  <form id="token-form" hidden>
+    <label for="token">API トークン</label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <p class="hint">サーバの <code>ROUTER_API_TOKEN</code> に設定した値です。未設定なら再起動のたびに変わるため、設定してください。</p>
+    <button>開く</button>
+  </form>
+  <form id="user-form" hidden>
+    <label for="name">利用者名</label>
+    <input id="name" autocomplete="username" required>
+    <label for="password">パスワード</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button>サインイン</button>
+  </form>
+  <form id="setup-form" hidden>
+    <p>最初の管理者を作ります。これまでの会話は、この管理者に引き継ぎます。</p>
+    <label for="setup-token">API トークン(<code>ROUTER_API_TOKEN</code>)</label>
+    <input id="setup-token" type="password" autocomplete="off" required>
+    <label for="setup-name">利用者名</label>
+    <input id="setup-name" autocomplete="username" required>
+    <label for="setup-password">パスワード(12 文字以上)</label>
+    <input id="setup-password" type="password" autocomplete="new-password" minlength="12" required>
+    <button>作成して開く</button>
+  </form>
+  <p id="error" role="alert"></p>
+</main>
+</body>
+</html>
