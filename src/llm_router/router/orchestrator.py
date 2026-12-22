@@ -101,7 +101,7 @@ class RoutingOrchestrator:
         self.settings = settings
         self.settings.ensure_directories()
         self.backend = backend or create_session_backend(settings)
-        self.panes = PaneManager(self.backend, settings.state_path)
+        self.panes = PaneManager(self.backend, settings.state_path, hook_tcp=settings.router_accounts_enabled)
         self.place = HostPlace(settings.workspace_path)
         self.db = Database(settings.state_path / "router.db", settings.database_url)
         recover(self.db)

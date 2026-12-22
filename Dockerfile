@@ -3,7 +3,7 @@ FROM public.ecr.aws/amazonlinux/amazonlinux:2023
 
 ARG INCLUDE_FUNCTIONGEMMA=true
 ARG INSTALL_CLIS=true
-# Optional accounts (ROUTER_ACCOUNTS_ENABLED=true): adds argon2-cffi and bubblewrap
+# Optional accounts (ROUTER_ACCOUNTS_ENABLED=true): adds argon2-cffi
 ARG INSTALL_ACCOUNTS=false
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -46,7 +46,6 @@ RUN python3.12 -m pip install --no-cache-dir --only-binary=:all: \
         -r requirements.txt
 
 RUN if [ "$INSTALL_ACCOUNTS" = "true" ]; then \
-        dnf install -y --setopt=install_weak_deps=False bubblewrap && dnf clean all && \
         python3.12 -m pip install --no-cache-dir --only-binary=:all: "argon2-cffi>=23.1.0,<26.0.0"; \
     fi
 

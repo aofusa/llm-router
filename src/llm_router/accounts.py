@@ -1,16 +1,18 @@
 """アカウント機能(オプション)。`ROUTER_ACCOUNTS_ENABLED=true` のときだけ読み込む。
 
 利用者ごとに会話・設定・連携と、CLI を動かす場所(ホームと作業フォルダ)を分ける。
-CLI は bubblewrap の中で動かし、LLM が実行するコマンドからほかの利用者の資格情報を見えなくする。
+CLI は Landlock と seccomp で隔離し(`confine.py`)、LLM が実行するコマンドからほかの利用者の資格情報を見えなくする。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -23,10 +25,15 @@ from llm_router.providers.hooks import HOOK_SCRIPT
 from llm_router.router.panes import PaneManager
 
 ROLES = ("admin", "member")
+CONFINE_SCRIPT = Path(__file__).resolve().parent / "confine.py"
 _ETC = (
-    "ssl", "pki", "ca-certificates", "crypto-policies", "hosts", "nsswitch.conf", "passwd", "group", "localtime", "ld.so.cache",
-    "ld.so.conf", "ld.so.conf.d", "alternatives", "terminfo", "bashrc", "profile",
+    "ssl", "pki", "ca-certificates", "crypto-policies", "hosts", "host.conf", "gai.conf", "resolv.conf", "nsswitch.conf", "services", "protocols",
+    "passwd", "group", "localtime", "ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "terminfo", "os-release", "gitconfig",
+    "bashrc", "bash.bashrc", "profile", "profile.d", "inputrc",
 )
+# どの利用者の CLI にも見せる場所
+SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys/devices/system/cpu", "/sys/fs/cgroup", *(f"/etc/{x}" for x in _ETC))
+SYSTEM_WRITE = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty")
 
 
 class Forbidden(ValueError):
@@ -41,11 +48,13 @@ class UserPlace:
         self.root = root
         self.home = root / "home"
         self.workspace = root / "workspace"
+        # /tmp は全員に共通なので見せない
+        self.tmp = root / "tmp"
         self._settings = settings
         self._panes = panes
         # 端末からも使う CLI のコマンド
         self.commands: Callable[[], list[str]] = list
-        for d in (self.root, self.home, self.workspace):
+        for d in (self.root, self.home, self.workspace, self.tmp):
             d.mkdir(parents=True, exist_ok=True)
             d.chmod(0o700)
 
@@ -55,61 +64,55 @@ class UserPlace:
     def _env(self) -> dict[str, str]:
         # サーバの環境変数(API キーなど)は渡さない
         keep = {k: v for k in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS") if (v := os.environ.get(k))}
-        return {"LANG": "C.UTF-8", **keep, "HOME": str(self.home), "TERM": "xterm-256color", "COLORTERM": "truecolor", "SHELL": "/bin/sh"}
+        tmp = {"TMPDIR": str(self.tmp), "CLAUDE_CODE_TMPDIR": str(self.tmp)}
+        return {"LANG": "C.UTF-8", **keep, **tmp, "HOME": str(self.home), "TERM": "xterm-256color", "COLORTERM": "truecolor", "SHELL": "/bin/sh"}
 
     def wrap(self, command: list[str], env: dict[str, str], cwd: str) -> tuple[list[str], dict[str, str]]:
+        """起動役 `confine.py` 越しのコマンド。返したコマンドは 1 回だけ実行できる。"""
         found = shutil.which(command[0])
         program = os.path.realpath(found) if found else command[0]
-        # env -i で起動し直し、サーバの環境変数を /proc からも読めなくする
-        clean = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in {**self._env(), **env}.items())]
-        sandbox = self._sandbox(program, cwd) if self._settings.router_accounts_isolation == "bwrap" else []
-        return [*clean, *sandbox, program, *command[1:]], {}
+        read, write = self._visible(program, cwd)
+        return launcher(self._settings, {**self._env(), **env}, read, write, [program, *command[1:]]), {}
 
-    def _sandbox(self, program: str, cwd: str) -> list[str]:
+    def _visible(self, program: str, cwd: str) -> tuple[list[str], list[str]]:
         state = self._settings.state_path
         folder = Path(cwd).resolve()
         if not folder.is_relative_to(self.root) and (folder.is_relative_to(state) or state.is_relative_to(folder)):
             raise ValueError("この作業フォルダは使えません")
-        args = [shutil.which("bwrap") or "bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
-        args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind", "/usr", "/usr"]
-        for d in ("/bin", "/sbin", "/lib", "/lib64"):
-            args += ["--symlink", os.readlink(d), d] if os.path.islink(d) else ["--ro-bind-try", d, d]
-        for name in _ETC:
-            args += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
-        args += ["--ro-bind-try", os.path.realpath("/etc/resolv.conf"), "/etc/resolv.conf"]
-        readable = [program, str(HOOK_SCRIPT), str(self._panes.hook_file), sys.base_prefix]
-        readable += [p for p in self._settings.router_accounts_sandbox_ro.split(":") if p]
-        binds = {p: p for p in readable}
-        for c in self.commands():
-            # 端末では PATH にある名前(多くはリンク)のまま実行するので、その場所にも実体を見せる
-            if found := shutil.which(c):
-                real = os.path.realpath(found)
-                binds |= {real: real, os.path.abspath(found): real}
-        for inside, outside in binds.items():
-            if not inside.startswith(("/usr/", "/bin/")) and inside != "/usr":
-                args += ["--ro-bind-try", outside, inside]
-        args += ["--bind-try", str(self._panes.hook_socket), str(self._panes.hook_socket)]
-        args += ["--bind", str(self.root), str(self.root)]
-        if not folder.is_relative_to(self.root):
-            args += ["--bind", str(folder), str(folder)]
-        return [*args, "--chdir", str(folder), "--"]
+        # リンクで入れた CLI も、許可が要るのは実体だけ
+        clis = [os.path.realpath(found) for c in self.commands() if (found := shutil.which(c))]
+        extra = [p for p in self._settings.router_accounts_sandbox_ro.split(":") if p]
+        read = [*SYSTEM_READ, program, *clis, str(HOOK_SCRIPT), str(self._panes.hook_file), sys.base_prefix, *extra]
+        return list(dict.fromkeys(read)), [*SYSTEM_WRITE, str(self.root), str(folder)]
+
+
+def launcher(settings: RouterSettings, env: dict[str, str], read: list[str], write: list[str], command: list[str]) -> list[str]:
+    spec = {"env": env, "read": read, "write": write, "confine": settings.router_accounts_isolation == "landlock"}
+    folder = settings.state_path / "launch"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # 環境変数には合い言葉が入るので、引数には載せない。mkstemp は本人だけが読める形で作る
+    fd, path = tempfile.mkstemp(dir=folder, suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(spec, f)
+    return [sys.executable, "-I", "-S", str(CONFINE_SCRIPT), path, *command]
 
 
 def check_isolation(settings: RouterSettings) -> None:
+    """隔離が本当に効くかを、許可していないファイルを読ませて確かめる。"""
+    shutil.rmtree(settings.state_path / "launch", ignore_errors=True)
     if settings.router_accounts_isolation == "none":
         return
-    path = shutil.which("bwrap")
-    error = "bubblewrap (bwrap) is not installed"
-    if path:
-        done = subprocess.run(
-            [path, "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "/bin/true"], capture_output=True, text=True, timeout=10, check=False
-        )
-        if done.returncode == 0:
-            return
-        error = done.stderr.strip() or f"bwrap exit={done.returncode}"
+    settings.state_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=settings.state_path) as secret:
+        script = 'cat "$1" >/dev/null 2>&1 && exit 3; exit 0'
+        command = launcher(settings, {"PATH": "/usr/bin:/bin"}, list(SYSTEM_READ), list(SYSTEM_WRITE), ["/bin/sh", "-c", script, "sh", secret.name])
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, check=False)
+    if done.returncode == 0:
+        return
+    error = "it does not block access" if done.returncode == 3 else done.stderr.strip() or f"exit={done.returncode}"
     raise RuntimeError(
         f"ROUTER_ACCOUNTS_ENABLED=true needs a working sandbox so that users cannot read each other's credentials: {error}. "
-        "Fix it, or set ROUTER_ACCOUNTS_ISOLATION=none only when every user trusts every other user."
+        "Set ROUTER_ACCOUNTS_ISOLATION=none only when every user trusts every other user."
     )
 
 

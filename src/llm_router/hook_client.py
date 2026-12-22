@@ -15,9 +15,11 @@ def main() -> None:
         return
     payload = sys.stdin.buffer.read()
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        host, _, port = path.rpartition(":")
+        tcp = host == "127.0.0.1"
+        with socket.socket(socket.AF_INET if tcp else socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(15)
-            s.connect(path)
+            s.connect((host, int(port)) if tcp else path)
             s.sendall(json.dumps({"pane": pane, "token": token}).encode() + b"\n" + payload)
             s.shutdown(socket.SHUT_WR)
             answer = b""

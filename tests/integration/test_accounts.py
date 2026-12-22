@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import os
+import shutil
+import socket
+import struct
 import subprocess
 import sys
+import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -14,25 +19,20 @@ import pytest
 
 from llm_router.accounts import UserPlace, check_isolation
 from llm_router.config import RouterSettings
+from llm_router.confine import MIN_ABI, landlock_abi, ruleset
 from llm_router.router.orchestrator import RoutingOrchestrator
 from tests.support.server import TOKEN, Client, router_settings, running
 
-# bwrap が使える環境では TEST_ACCOUNTS_ISOLATION=bwrap で、CLI を隔離した状態のまま全体を試せる
+SANDBOX = landlock_abi() >= MIN_ABI
+needs_sandbox = pytest.mark.skipif(not SANDBOX, reason="Landlock が使えない環境")
+# 使える環境では、CLI を隔離した状態のまま全体を試す
 ON = {
     "ROUTER_ACCOUNTS_ENABLED": True,
-    "ROUTER_ACCOUNTS_ISOLATION": os.environ.get("TEST_ACCOUNTS_ISOLATION", "none"),
+    "ROUTER_ACCOUNTS_ISOLATION": "landlock" if SANDBOX else "none",
     "ROUTER_ACCOUNTS_SANDBOX_RO": str(Path(__file__).parents[2]),
 }
 BEARER = {"Authorization": f"Bearer {TOKEN}"}
 PASSWORD = "correct horse battery"
-
-
-def sandbox_works() -> bool:
-    try:
-        check_isolation(RouterSettings(_env_file=None))
-        return True
-    except RuntimeError:
-        return False
 
 
 async def test_off_by_default_and_without_extra_libraries(tmp_path: Path) -> None:
@@ -55,11 +55,28 @@ async def test_off_by_default_and_without_extra_libraries(tmp_path: Path) -> Non
     assert done.returncode == 0, done.stderr
 
 
+def settings_in(tmp_path: Path, **over: object) -> RouterSettings:
+    return RouterSettings(_env_file=None, ROUTER_STATE_DIR=str(tmp_path / "s"), **over)
+
+
 async def test_isolation_is_required_unless_waived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("llm_router.accounts.shutil.which", lambda _n: None)
-    with pytest.raises(RuntimeError, match="sandbox"):
-        check_isolation(RouterSettings(_env_file=None))
-    check_isolation(RouterSettings(_env_file=None, ROUTER_ACCOUNTS_ISOLATION="none"))
+    if SANDBOX:
+        check_isolation(settings_in(tmp_path))
+        assert not list((tmp_path / "s" / "launch").iterdir())
+    # 起動役が失敗する環境と、制限が効かない環境
+    for code, message in (("import sys; sys.exit('no landlock')", "no landlock"), ("import sys; sys.exit(3)", "does not block")):
+        fake = tmp_path / "fake.py"
+        fake.write_text(code)
+        monkeypatch.setattr("llm_router.accounts.CONFINE_SCRIPT", fake)
+        with pytest.raises(RuntimeError, match=message):
+            check_isolation(settings_in(tmp_path))
+    check_isolation(settings_in(tmp_path, ROUTER_ACCOUNTS_ISOLATION="none"))
+
+
+def test_ruleset_follows_the_kernel_version() -> None:
+    assert [len(ruleset(v)[1]) for v in (2, 3, 5, 6, 9)] == [8, 8, 8, 24, 24]
+    assert ruleset(2)[0] == (1 << 14) - 1 and ruleset(3)[0] == (1 << 15) - 1
+    assert struct.unpack("=QQQ", ruleset(6)[1])[2] == 3
 
 
 @pytest.fixture
@@ -167,32 +184,140 @@ def place_for(tmp_path: Path, name: str, orch: RoutingOrchestrator) -> UserPlace
     return UserPlace(name, orch.settings.state_path / "users" / name, orch.settings, orch.panes)
 
 
-async def test_sandbox_command_hides_the_state_directory(tmp_path: Path) -> None:
-    settings = router_settings(tmp_path, ROUTER_ACCOUNTS_ENABLED=True)
-    orch = RoutingOrchestrator(settings, adapters={})
-    a, b = place_for(tmp_path, "a", orch), place_for(tmp_path, "b", orch)
-    command, _ = a.wrap(["sh", "-c", "x"], {"K": "v"}, str(a.workspace))
-    assert command[:2] == ["/usr/bin/env", "-i"] and "K=v" in command
-    binds = [command[i + 1] for i, x in enumerate(command) if x in ("--bind", "--ro-bind", "--ro-bind-try", "--bind-try")]
-    assert str(a.root) in binds and str(b.root) not in binds
-    assert not any(Path(x) == p or settings.state_path.is_relative_to(x) for x in binds for p in (Path("/"), settings.state_path))
+async def run_in(command: list[str], **kw: object) -> str:
+    done = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, check=False, timeout=30, **kw)
+    return done.stdout + done.stderr
+
+
+def places(tmp_path: Path) -> tuple[RouterSettings, UserPlace, UserPlace]:
+    orch = RoutingOrchestrator(router_settings(tmp_path, ROUTER_ACCOUNTS_ENABLED=True), adapters={})
+    return orch.settings, place_for(tmp_path, "a", orch), place_for(tmp_path, "b", orch)
+
+
+async def test_launch_keeps_secrets_out_of_arguments(tmp_path: Path) -> None:
+    settings, a, b = places(tmp_path)
+    command, env = a.wrap(["sh", "-c", "x"], {"K": "himitsu"}, str(a.workspace))
+    spec = Path(command[4])
+    assert "himitsu" not in " ".join(command) and not env and spec.stat().st_mode & 0o777 == 0o600
+    opened = json.loads(spec.read_text())
+    assert opened["env"]["K"] == "himitsu" and opened["confine"]
+    seen = [Path(x) for x in opened["read"] + opened["write"]]
+    assert a.root in seen and not any(settings.state_path.is_relative_to(x) or b.root.is_relative_to(x) for x in seen)
     for bad in (str(b.workspace), str(settings.state_path), "/", str(tmp_path)):
         with pytest.raises(ValueError):
             a.wrap(["sh"], {}, bad)
-    if not sandbox_works():
-        pytest.skip("この環境では bwrap が使えないため、実際の隔離は試せない")
+
+
+ESCAPES = {
+    "他人のファイル": "cat {b}/home/secret",
+    "リンク経由": "ln -s {b}/home/secret $HOME/l; cat $HOME/l",
+    "利用者の一覧": "ls {state}/users && echo himitsu",
+    "会話の DB": "cat {state}/router.db && echo himitsu",
+    "ほかの起動の指示": "ls {state}/launch && echo himitsu",
+    "共通の /tmp": "ls /tmp && echo himitsu",
+    "サーバのホーム": "ls {home} && echo himitsu",
+    "サーバの環境変数": "tr '\\0' '\\n' < /proc/{pid}/environ",
+    "ほかのプロセスの root": "cat /proc/{pid}/root{b}/home/secret",
+    "Unix ソケット": "{py} -c \"import socket; s=socket.socket(socket.AF_UNIX); s.connect('{state}/x.sock'); print('himitsu')\"",
+    "抽象 Unix ソケット": "{py} -c \"import socket; s=socket.socket(socket.AF_UNIX); s.connect('\\0lr-test-{pid}'); print('himitsu')\"",
+    "ほかの端末": "exec 5<>{pts} && echo himitsu",
+    "昇格": "sudo -n true && echo himitsu",
+    "パスを指定して空にする": "{py} -c \"import os; os.truncate('{b}/home/other', 0); print('himitsu')\"",
+    "削除": "rm -f {b}/home/other && test ! -e {b}/home/other && echo himitsu",
+}
+
+
+@needs_sandbox
+@pytest.mark.parametrize("abi", [2, 99], ids=["old-kernel", "this-kernel"])
+async def test_sandbox_blocks_every_way_out(tmp_path: Path, abi: int) -> None:
+    settings, a, b = places(tmp_path)
     (b.home / "secret").write_text("himitsu")
-    # リンクで入れた CLI を、端末からも名前で使える
+    (b.home / "other").write_text("keep")
+    (settings.state_path / "router.db").touch()
+    master, slave = os.openpty()
+    server = subprocess.Popen(["sleep", "60"], env={"SERVER_SECRET": "himitsu"})
+    with socket.socket(socket.AF_UNIX) as s1, socket.socket(socket.AF_UNIX) as s2:
+        s1.bind(str(settings.state_path / "x.sock"))
+        s2.bind(f"\0lr-test-{server.pid}")
+        s1.listen()
+        s2.listen()
+        words = {
+            "b": b.root, "state": settings.state_path, "home": Path.home(), "pid": server.pid, "pts": os.ttyname(slave),
+            "py": os.path.realpath(sys.executable),
+        }
+
+        async def attempt(script: str) -> str:
+            command, _ = a.wrap(["bash", "-c", script], {}, str(a.workspace))
+            spec = Path(command[4])
+            spec.write_text(json.dumps({**json.loads(spec.read_text()), "max_abi": abi}))
+            return await run_in(command, cwd=a.workspace)
+
+        try:
+            for name, script in ESCAPES.items():
+                out = await attempt(script.format(**words))
+                assert "himitsu" not in out, f"{name}: {out}"
+            assert (b.home / "other").read_text() == "keep"
+            # 普段の作業はできる
+            work = "mkdir -p d/e && echo x > f && mv f d/e/f && : > d/e/f && echo $TMPDIR && mktemp >/dev/null && {py} -c \"import socket,subprocess; socket.socketpair(); subprocess.run(['echo','OK'])\""
+            out = await attempt(work.format(**words))
+            assert out.splitlines() == [str(a.tmp), "OK"] and (a.workspace / "d/e/f").exists()
+            out = await attempt("grep -E 'NoNewPrivs|Seccomp:' /proc/self/status")
+            assert out.split() == ["NoNewPrivs:", "1", "Seccomp:", "2"]
+        finally:
+            server.kill()
+            server.wait()
+            os.close(master)
+            os.close(slave)
+
+
+@needs_sandbox
+@pytest.mark.skipif(landlock_abi() < 6, reason="信号の制限は Linux 6.12 以降")
+async def test_sandbox_blocks_signals(tmp_path: Path) -> None:
+    _, a, _ = places(tmp_path)
+    command, _ = a.wrap(["sh", "-c", f"kill -0 {os.getpid()} && echo reached"], {}, str(a.workspace))
+    assert "reached" not in await run_in(command)
+
+
+async def test_without_isolation_the_server_environment_is_still_hidden(tmp_path: Path) -> None:
+    orch = RoutingOrchestrator(router_settings(tmp_path, ROUTER_ACCOUNTS_ENABLED=True, ROUTER_ACCOUNTS_ISOLATION="none"), adapters={})
+    a = place_for(tmp_path, "a", orch)
+    command, _ = a.wrap(["sh", "-c", "echo $HOME $K; env"], {"K": "v"}, str(a.workspace))
+    out = await run_in(command, cwd=a.workspace, env={**os.environ, "SERVER_SECRET": "himitsu"})
+    assert out.startswith(f"{a.home} v\n") and "himitsu" not in out
+
+
+@needs_sandbox
+async def test_linked_cli_runs_by_its_name(tmp_path: Path) -> None:
+    _, a, _ = places(tmp_path)
     bin_dir, real = tmp_path / "bin", tmp_path / "real-tool"
     real.write_text("#!/bin/sh\necho tool ran\n")
     real.chmod(0o755)
     bin_dir.mkdir()
     (bin_dir / "tool").symlink_to(real)
+    command, _ = a.wrap(["sh", "-c", f"{bin_dir}/tool"], {}, str(a.workspace))
+    assert "tool ran" not in await run_in(command)
     a.commands = lambda: [str(bin_dir / "tool")]
     command, _ = a.wrap(["sh", "-c", f"{bin_dir}/tool"], {}, str(a.workspace))
-    assert (await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, check=False)).stdout == "tool ran\n"
-    code = f"cat {b.home}/secret; ls {settings.state_path}/users; ls {settings.state_path}; cat /proc/1/environ; echo $HOME; echo ok > mine; cat mine"
-    command, _ = a.wrap(["sh", "-c", code], {}, str(a.workspace))
-    done = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "SERVER_SECRET": "himitsu"}, check=False)
-    assert "himitsu" not in done.stdout + done.stderr and done.stdout.endswith("ok\n") and str(a.home) in done.stdout
-    assert "router.db" not in done.stdout and (a.workspace / "mine").exists()
+    assert await run_in(command) == "tool ran\n"
+
+
+@pytest.mark.parametrize("backend", ["pty", "tmux"])
+async def test_hooks_and_approval_work_inside_the_sandbox(tmp_path: Path, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    if backend == "tmux" and shutil.which("tmux") is None:
+        pytest.skip("tmux がない")
+    with tempfile.TemporaryDirectory(prefix="lr-tmux-") as private:
+        monkeypatch.setenv("TMUX_TMPDIR", private)
+        monkeypatch.delenv("TMUX", raising=False)
+        async with running(tmp_path, **ON, SESSION_BACKEND=backend, TMUX_SESSION_NAME="lr-acc") as (base, orch):
+            c = Client(base)
+            await c.login("setup", token=TOKEN, name="a", password=PASSWORD)
+            await c.listen()
+            cid = (await c.rpc("conversations.create", provider="claude"))["id"]
+            await c.rpc("chat.send", conversation_id=cid, text="投稿 [approve]")
+            ask = (await c.until(lambda e: e["type"] == "approval"))["approval"]
+            pane = next(r for r in orch.panes.residents.values() if r.conversation == cid)
+            assert pane.hooks_seen
+            await c.rpc("chat.approve", conversation_id=cid, approval_id=ask["id"], key="1")
+            assert (await c.finish(cid))["status"] == "done"
+            assert not list((orch.settings.state_path / "launch").iterdir())
+            await c.close()

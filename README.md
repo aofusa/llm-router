@@ -91,16 +91,20 @@ ROUTER_LLM_MODEL=gemma4:e2b python3.12 -m llm_router.main --model-path /path/to/
 既定ではアカウントはなく、`ROUTER_API_TOKEN` を知る人が 1 組の会話と設定を共有します。複数人で使う場合だけ有効にします。
 
 ```bash
-.venv/bin/python -m pip install --only-binary=:all: "argon2-cffi>=23.1.0,<26"   # 別に bubblewrap(bwrap)が必要
+.venv/bin/python -m pip install --only-binary=:all: "argon2-cffi>=23.1.0,<26"
 ROUTER_ACCOUNTS_ENABLED=true .venv/bin/python -m llm_router.main
 ```
 
 - 最初に開いた画面で `ROUTER_API_TOKEN` を入力し、管理者を作ります。それまでの会話は管理者に引き継がれます。利用者は「設定 > アカウント」で加えます。
 - 会話・設定・CLI のログインは利用者ごとに分かれます。CLI は各自の契約でログインしてください。
-- CLI は bubblewrap の中で動き、ほかの利用者のファイルやサーバの環境変数は見えません。bubblewrap が使えない環境では起動しません。`ROUTER_ACCOUNTS_ISOLATION=none` で外せますが、LLM に実行させたコマンドから他人の認証情報を読めるようになります。
+- CLI は隔離して動かし、ほかの利用者のファイル・サーバの環境変数・ほかの端末には届きません。Linux の Landlock と seccomp を使うため、**root 権限も追加のパッケージも要りません**(サーバと同じ一般ユーザーで動きます)。Docker の既定の設定でも使えます。
+- 必要なのは Landlock が有効な Linux 5.19 以降です。Amazon Linux 2023 では 2023.8.20250808 以降を使ってください(Landlock は 2023.8.20250804 で有効になりましたが、その版は別の不具合で回収されています)。`cat /sys/kernel/security/lsm` に `landlock` があれば使えます。使えない環境では起動しません。
+- `ROUTER_ACCOUNTS_ISOLATION=none` で隔離を外せますが、LLM に実行させたコマンドから他人の認証情報を読めるようになります。Linux 以外ではこの指定が必要です。
+- 隔離で防げないこと: Linux 6.12 より前では、ほかの利用者の CLI やサーバのプロセスを止める信号を送れます(内容は読めません)。プロセスの名前と引数は見えます。サーバの中で動くほかの TCP サービスにはつながります。
+- 隔離した CLI では、Unix ソケットを使う道具(Docker、ssh-agent など)と `/tmp` は使えません。一時ファイルは `$TMPDIR`(利用者専用)に置かれます。
 - 一般の利用者は自由なシェルを開けません。ただし、CLI の中でのコマンド実行(Claude の `!` など)は、その利用者の隔離された環境の中でできます。
 - CLI が複数のファイルからなる場合(Node.js 版など)は、その場所を `ROUTER_ACCOUNTS_SANDBOX_RO` に指定します。
-- Ubuntu 24.04 以降や Docker の既定の設定では、非特権の名前空間が禁止されていて bubblewrap が動かないことがあります。OS 側の許可が必要です。Docker では `--build-arg INSTALL_ACCOUNTS=true` で必要なものが入ります(このイメージのビルドは未検証)。
+- Docker では `--build-arg INSTALL_ACCOUNTS=true` で必要なライブラリが入ります(このイメージのビルドは未検証)。
 - 無効に戻してもデータは消えません。利用者別の会話は表示されなくなります。
 
 ---

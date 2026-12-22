@@ -106,7 +106,7 @@ class Attempt:
 
 
 class PaneManager:
-    def __init__(self, backend: SessionBackend, state_dir: Path) -> None:
+    def __init__(self, backend: SessionBackend, state_dir: Path, hook_tcp: bool = False) -> None:
         self.backend = backend
         self.residents: dict[str, Resident] = {}
         self.on_terminal: Callable[[Resident, HookEvent], None] = lambda _r, _e: None
@@ -116,14 +116,20 @@ class PaneManager:
         self._assign: dict[str, asyncio.Lock] = {}
         self._server: asyncio.Server | None = None
         self.hook_socket = short_socket_path(self._state / "sockets", "hooks.sock")
+        # 隔離した CLI は Unix ソケットを使えないので、この端末の中だけの TCP で受ける
+        self._hook_tcp = hook_tcp
         self.hook_file = self._state / "cli-hooks.json"
 
     async def start(self) -> None:
         if self._server:
             return
         self.hook_socket.unlink(missing_ok=True)
-        self._server = await asyncio.start_unix_server(self._hook_client, path=str(self.hook_socket), limit=16 * 1024 * 1024)
-        self.hook_socket.chmod(0o600)
+        limit = 16 * 1024 * 1024
+        if self._hook_tcp:
+            self._server = await asyncio.start_server(self._hook_client, "127.0.0.1", 0, limit=limit)
+        else:
+            self._server = await asyncio.start_unix_server(self._hook_client, path=str(self.hook_socket), limit=limit)
+            self.hook_socket.chmod(0o600)
         self.hook_file.write_text(json.dumps(hook_settings(), indent=2), encoding="utf-8")
 
     async def stop(self) -> None:
@@ -137,6 +143,11 @@ class PaneManager:
         self.residents.clear()
 
     # ---- 起動と割り当て ----
+
+    def _hook_address(self) -> str:
+        if self._hook_tcp and self._server:
+            return f"127.0.0.1:{self._server.sockets[0].getsockname()[1]}"
+        return str(self.hook_socket)
 
     def _token(self, pane: str) -> str:
         return hmac.new(self._secret, pane.encode(), "sha256").hexdigest()
@@ -161,7 +172,7 @@ class PaneManager:
         full = {
             **adapter.build_env(), **env,
             "LLM_ROUTER_PANE": pane, "LLM_ROUTER_PROVIDER": provider,
-            "LLM_ROUTER_HOOK_SOCKET": str(self.hook_socket), "LLM_ROUTER_HOOK_TOKEN": self._token(pane),
+            "LLM_ROUTER_HOOK_SOCKET": self._hook_address(), "LLM_ROUTER_HOOK_TOKEN": self._token(pane),
         }
         command, wrapped = place.wrap(adapter.launch_command(launch), full, cwd)
         r = Resident(pane, place.owner, provider, adapter, key, launch.session_id, conversation, title, gate)
