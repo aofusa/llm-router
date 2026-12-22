@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "本体の画面に許可する操作",
+  "windows": ["main"],
+  "permissions": ["core:event:default", "dialog:allow-open", "dialog:allow-save"]
+}
