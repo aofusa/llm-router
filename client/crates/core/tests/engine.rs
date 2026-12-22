@@ -284,6 +284,24 @@ fn prewarmed_pane_is_used_and_terminal_turns_are_recorded() {
 }
 
 #[test]
+fn terminal_answer_is_not_taken_for_the_waiting_chat() {
+    let t = setup(&[]);
+    let c = t.conv();
+    t.ask(&c, "一つ目");
+    let id = t.until("会話のペイン", || t.conversation_panes().into_iter().find(|p| p["conversation_id"] == json!(c)).map(|p| p["id"].as_str().unwrap().to_string()));
+    let pane = t.panes.get(&id).unwrap();
+    pane.user_input("端末から".as_bytes()).unwrap();
+    t.say(&c, "チャットから");
+    std::thread::sleep(Duration::from_millis(800));
+    pane.user_input(b"\r").unwrap();
+    let ms = t.until("両方の応答", || Some(t.store.messages(&c).unwrap()).filter(|m| m.len() == 6 && m.iter().all(|x| x.status == "done")));
+    let said = |source: &str, text: &str| ms.iter().any(|m| m.role == "assistant" && m.source == source && m.content.ends_with(text));
+    assert!(said("terminal", "端末から") && said("chat", "チャットから"), "{ms:#?}");
+    let m = t.ask(&c, "三つ目");
+    assert!(!m.content.contains("端末から"), "すでに伝わっている内容を送り直した: {}", m.content);
+}
+
+#[test]
 fn attachments_are_checked_and_paths_survive() {
     let t = setup(&[]);
     let c = t.conv();

@@ -83,6 +83,8 @@ pub(crate) struct Turn {
     stop: AtomicBool,
     hooks: Sender<HookEvent>,
     approval: Mutex<Option<Approval>>,
+    /// 依頼を CLI に送ったか。それより前に届いた知らせは、利用者が端末から行ったやり取りのもの。
+    sent: AtomicBool,
     pub(crate) message_id: String,
 }
 
@@ -620,7 +622,7 @@ impl Engine {
                 bail!("前の依頼に応答中です");
             }
             let reply = self.store.add_message(conversation, "assistant", "", "streaming", "", "", "", "chat")?;
-            let t = Arc::new(Turn { stop: AtomicBool::new(false), hooks: tx, approval: Mutex::default(), message_id: reply.id.clone() });
+            let t = Arc::new(Turn { stop: AtomicBool::new(false), hooks: tx, approval: Mutex::default(), sent: AtomicBool::new(false), message_id: reply.id.clone() });
             turns.insert(conversation.into(), t.clone());
             self.emit(json!({ "type": "message", "message": reply }));
             t
@@ -760,8 +762,11 @@ impl Engine {
         let sid = self.residents.lock().unwrap().values().find(|r| r.conversation.as_deref() == Some(conv) && r.provider == provider).map(|r| r.session_id.clone());
         let Some(session_id) = sid else { return Ok(()) };
         let old = self.store.provider_session(conv, provider)?;
-        let turns = old.filter(|o| o.session_id == session_id).map_or(0, |o| o.turns) + 1;
-        self.store.save_provider_session(conv, provider, &ProviderSession { session_id, turns, last_seq: self.store.message(reply)?.seq })
+        let old = old.filter(|o| o.session_id == session_id);
+        let turns = old.as_ref().map_or(0, |o| o.turns) + 1;
+        // 応答を待つ間に端末で行ったやり取りは、返事の欄より後ろに並ぶ
+        let last_seq = self.store.message(reply)?.seq.max(old.map_or(0, |o| o.last_seq));
+        self.store.save_provider_session(conv, provider, &ProviderSession { session_id, turns, last_seq })
     }
 
     fn attention(&self, conv: &str, pane: &str, text: &str) {
@@ -808,10 +813,12 @@ impl Engine {
         let pane = &r.pane;
         let mut at = Attempt { outcome: Outcome::Stopped, text: String::new(), tools: vec![], wrote: false, sent: false };
         loop {
+            turn.sent.store(false, Ordering::SeqCst);
             if let Err(o) = self.wait_ready(a, &conv.id, pane, turn) {
                 at.outcome = o;
                 return Ok(at);
             }
+            turn.sent.store(true, Ordering::SeqCst);
             match pane.submit(prompt) {
                 Ok(()) => break,
                 Err(SubmitError::UserTyping) => continue,
@@ -956,7 +963,7 @@ impl Engine {
             }
         }
         let Some(conv) = &r.conversation else { return answer };
-        let turn = self.turns.lock().unwrap().get(conv).cloned();
+        let turn = self.turns.lock().unwrap().get(conv).cloned().filter(|t| t.sent.load(Ordering::SeqCst));
         match (turn, ev) {
             (Some(t), ev) => {
                 let _ = t.hooks.send(ev);
