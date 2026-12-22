@@ -9,7 +9,7 @@
 | 2 | ルーティング | FEAT-004, 008, 009 | 制限や認証切れを模擬し、もう一方へ引き継げる |
 | 3 | 設定と外部アプリ連携 | FEAT-010〜013 | 連携の管理画面と、Slack・Notion |
 | 4 | 配布 | FEAT-015 | 配布物と Dockerfile がそろう |
-| 5 | llm-router の改修 | llm-router 側のチケット | Web で同じことができる |
+| 5 | llm-router の改修 | llm-router 側のチケット | アカウントなしの既定の状態で、Web で同じことができる。アカウント機能はオプションとして最後に加える |
 | 6 | 追加の連携 | FEAT-016, 017 | GitHub・Google・AWS・ChatGPT |
 | 保留 | SharePoint / Teams | FEAT-014 | 環境の用意ができ次第、段階 3 以降のどこかに入れる |
 
