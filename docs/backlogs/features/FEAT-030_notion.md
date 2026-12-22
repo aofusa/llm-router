@@ -1,13 +1,13 @@
-# FEAT-012 Notion 連携
+# FEAT-030 Notion 連携
 
-- 状態: REVIEW
+- ステータス: REVIEW
 - 優先度: P0
-- 依存: FEAT-011
+- 依存: FEAT-029
 
 ## 概要と設計
 Claude は公式コネクタ、Grok は公式 MCP へのログインで使う。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [ ] 検索・閲覧・作成・更新ができる

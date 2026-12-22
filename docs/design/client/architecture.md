@@ -153,17 +153,19 @@ FunctionGemma は回答を作らない。使えるサービスがないときは
 画面は「サービス → モデル → 深さ」。Claude は `--model` / `--effort`、Grok は `--model` / `--effort` で起動時に指定する。常駐中に変えたときは、応答の切れ目で同じ会話を `--resume` と新しい指定で起動し直す。`/model` などを打ち込む方法は、選択画面が出たり既定値に影響したりする恐れがあるため、試作で確かめてから使う。引き継ぐときは深さを近い段階に読み替える。
 
 ## コード構成
+`client/` の中身。
 ```text
 crates/core/       ルーティング・判定・引き継ぎ・保存(Tauri 非依存)
 crates/session/    管理シェル・仮想端末・tty 入力・接続口
 crates/providers/  CLI ごとの起動・状態確認・ログイン・連携・フック・画面の読み方
 crates/local-llm/  FunctionGemma の展開と推論
 src-tauri/         デスクトップの殻、hook / attach / list の入口
-ui/                画面。通信部だけ差し替えて llm-router と共有
 contracts/         イベントと API の JSON Schema、共通の試験データ
-docker/            クロスビルド用 Dockerfile
+docker/            Windows・macOS・Linux 向けビルド用 Dockerfile
 ```
-親ディレクトリに別の Cargo workspace があるため、ルートに独自の `[workspace]` を置く。
+画面は `../src/llm_router/web/static/ui/` にあり、サーバと同じものを使う(通信部だけ、動いている場所に応じて切り替わる)。
+
+親ディレクトリに別の Cargo workspace がある環境でもビルドできるよう、`client/` に独自の `[workspace]` を置く。
 
 ## 保存
 - 場所は OS 標準のアプリデータ領域。`APP_CONNECTOR_DATA_DIR` で変更できる。
@@ -194,4 +196,4 @@ veil-proxy と同じ基盤イメージを使い、最終段から成果物だけ
 | macOS | `cargo-zigbuild` | 実行ファイルまで。`.dmg`・署名・公証は Mac で行う |
 
 ## サーバ版(llm-router)との関係
-画面、API とイベントの形式、試験データを共有し、実装は Rust と Python で分ける。詳細は llm-router 側の `docs/design/server-edition.md`。
+画面、API とイベントの形式、試験データを共有し、実装は Rust と Python で分ける。詳細は [server-edition.md](../server-edition.md)。

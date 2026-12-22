@@ -1,13 +1,13 @@
-# FEAT-015 配布物とクロスビルド
+# FEAT-033 配布物とクロスビルド
 
-- 状態: REVIEW
+- ステータス: REVIEW
 - 優先度: P0
-- 依存: FEAT-002
+- 依存: FEAT-020
 
 ## 概要と設計
 Windows の exe、macOS の dmg、Docker 3 種、ライセンス表示、署名の手順。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [ ] 開発環境のない Windows / macOS で起動する

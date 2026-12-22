@@ -1,7 +1,3 @@
-# AI の一時成果物
-docs/artifacts/*
-!docs/artifacts/.gitkeep
-
 # 環境依存・秘密情報
 .env
 .env.*

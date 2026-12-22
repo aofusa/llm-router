@@ -4,7 +4,7 @@
 
 ## 方針
 - Python・ビルド不要・AL2023 の方針は変えない。
-- デスクトップ版 `app-connector` と、画面・API とイベントの形式・試験データを共有する。実装は別に持つ。
+- デスクトップアプリ `app-connector`(`client/`)と、画面・API とイベントの形式・試験データを共有する。実装は別に持つ。
 - 既存の REST API / MCP / `ROUTER_API_TOKEN` は互換を保つ。
 
 - **アカウント機能はオプションで、既定では無効。** 無効のときは、現在と同じくアカウントなしで使える。
@@ -46,7 +46,7 @@ CLI を対話画面のまま常駐させ、tty(PTY または tmux)から入力�
 - CLI が終わるとペインも閉じるようにし、依頼文がシェルで実行される事故を防ぐ。
 - 先頭が `/` や `!` の依頼文が、CLI のコマンドやシェル実行として扱われないようにする。
 - アカウント有効時は、CLI の設定フォルダを利用者ごとに分け、**各利用者が自分の資格でサインインする。** 1 人の契約を複数人で共有する構成は、Anthropic の条件に反するため提供しない。
-- 入出力の詳細は app-connector の設計(「チャットの入出力」)に合わせ、模擬 CLI の試験データを共有する。
+- 入出力の詳細は [app-connector の設計](client/architecture.md)(「チャットの入出力」)に合わせ、模擬 CLI の試験データを共有する。
 
 ## ログインと連携
 - app-connector と同じく CLI ベースとし、独自の OAuth は実装しない。利用者は Web 画面の端末から `claude` や `grok` を操作してログインする。アカウント有効時は、それぞれ自分専用の環境で行う。
@@ -70,7 +70,7 @@ CLI を対話画面のまま常駐させ、tty(PTY または tmux)から入力�
 - サーバのブラウザは使えないため、`grok login --device-auth` や `claude mcp login --no-browser` のような、URL やコードを表示する方法を使う。
 
 ## 画面と API
-- 画面は app-connector の `ui/` が元で、`scripts/sync-ui.sh` で写す。通信は `POST /api/v1/rpc/{操作}` と `GET /api/v1/events`(SSE)。
+- 画面の原本は `src/llm_router/web/static/ui/` で、デスクトップアプリ(`client/`)も同じものを使う。通信は `POST /api/v1/rpc/{操作}` と `GET /api/v1/events`(SSE)。
 - 従来の REST API・MCP・`/dashboard` はサーバ自身の CLI を動かすため、アカウント有効時は `ROUTER_API_TOKEN` でだけ使える。
 - REST API からの依頼は従来どおり CLI 自身の設定に従い、画面での承認は求めない。
 

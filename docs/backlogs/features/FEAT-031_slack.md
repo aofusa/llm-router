@@ -1,13 +1,13 @@
-# FEAT-013 Slack 連携
+# FEAT-031 Slack 連携
 
-- 状態: REVIEW
+- ステータス: REVIEW
 - 優先度: P0
-- 依存: FEAT-011
+- 依存: FEAT-029
 
 ## 概要と設計
 Claude の公式 Slack コネクタを使う。Grok からの利用は調査にとどめる。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [ ] 検索・チャンネル / スレッドの閲覧・返信ができる

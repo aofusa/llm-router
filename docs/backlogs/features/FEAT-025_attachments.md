@@ -1,13 +1,13 @@
-# FEAT-007 画像とファイルの添付
+# FEAT-025 画像とファイルの添付
 
-- 状態: DONE
+- ステータス: DONE
 - 優先度: P0
-- 依存: FEAT-003, FEAT-006
+- 依存: FEAT-021, FEAT-024
 
 ## 概要と設計
 選択・ドラッグ・貼り付けに対応する。会話ごとのフォルダに複製し、依頼文に場所を書いて CLI に読ませる。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [x] 空白や日本語を含むファイル名でも正しく伝わる

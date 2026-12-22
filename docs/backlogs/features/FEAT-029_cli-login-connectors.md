@@ -1,13 +1,13 @@
-# FEAT-011 CLI ログインと連携管理の共通部分
+# FEAT-029 CLI ログインと連携管理の共通部分
 
-- 状態: REVIEW
+- ステータス: REVIEW
 - 優先度: P0
-- 依存: FEAT-003, FEAT-004, FEAT-010, FEAT-018
+- 依存: FEAT-021, FEAT-022, FEAT-028, FEAT-036
 
 ## 概要と設計
 連携ごとに、状態確認・ログイン・切断・試験のコマンドを定義し、設定画面から管理シェルで実行する。承認の表示、操作記録、連携を考慮したルーティング、MCP の追加と削除を含む。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [x] アプリが資格情報を読まず、保存もしない

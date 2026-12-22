@@ -1,13 +1,13 @@
-# FEAT-004 Grok Build(旧 Cursor)プロバイダ
+# FEAT-022 Grok Build(旧 Cursor)プロバイダ
 
-- 状態: REVIEW
+- ステータス: REVIEW
 - 優先度: P0
-- 依存: FEAT-018
+- 依存: FEAT-036
 
 ## 概要と設計
 常駐した grok に tty から依頼を送り、フックと画面から結果を受け取る。フックの設定ファイルは利用者に知らせてから置き、設定から取り除ける。agent / grok / cursor-agent を版の出力で見分ける。ログインは grok login。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [ ] Windows と macOS で対話画面が表示される

@@ -1,13 +1,13 @@
-# FEAT-002 単一バイナリと FunctionGemma 埋め込みの試作
+# FEAT-020 単一バイナリと FunctionGemma 埋め込みの試作
 
-- 状態: DONE
+- ステータス: DONE
 - 優先度: P0
-- 依存: FEAT-001
+- 依存: FEAT-019
 
 ## 概要と設計
 重みを埋め込み、初回に展開・検証して CPU で推論する。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [x] 両 OS で単一の実行ファイルから推論できる

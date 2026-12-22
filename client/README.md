@@ -12,6 +12,8 @@ Claude Code や Grok Build の公式 CLI をアプリの中で対話画面のま
 普段の端末からも、`app-connector list` で一覧を見て `app-connector attach <名前>` で同じ画面に入れる(離れるときは Ctrl+])。
 
 ## ビルド
+コマンドは `client/` で実行する。画面は `../src/llm_router/web/static/ui/` を使うため、リポジトリ全体が必要。
+
 | 対象 | コマンド |
 |---|---|
 | 判定用モデルの取得 | `scripts/fetch-model.sh` |
@@ -26,7 +28,7 @@ SharePoint / Teams は未対応(試験環境の用意待ち)。実物の CLI の
 
 ## 文書
 
-- [要件](docs/design/requirements.md) / [設計](docs/design/architecture.md) / [技術選定と調査結果](docs/design/tech-selection.md) / [作業計画](docs/design/work-plan.md)
-- [バックログ](docs/backlogs/backlog.md)
+- [要件](../docs/design/client/requirements.md) / [設計](../docs/design/client/architecture.md) / [技術選定と調査結果](../docs/design/client/tech-selection.md) / [作業計画](../docs/design/client/work-plan.md)
+- [バックログ](../docs/backlogs/backlog.md)
 
 ライセンス: MIT OR Apache-2.0(同梱する FunctionGemma には Gemma Terms of Use が別途適用される)

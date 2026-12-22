@@ -1,13 +1,13 @@
-# FEAT-018 管理シェルと CLI の常駐
+# FEAT-036 管理シェルと CLI の常駐
 
-- 状態: REVIEW
+- ステータス: REVIEW
 - 優先度: P0
-- 依存: FEAT-001
+- 依存: FEAT-019
 
 ## 概要と設計
 PTY / ConPTY 上のシェルで CLI を対話画面のまま常駐させる。会話 × サービスごとのペイン、待機ペイン、常駐数の上限、仮想端末、貼り付けによる tty 入力、フックの受け口、端末タブ、attach / list を作る。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [ ] 両 OS で claude と grok の対話画面が常駐し、アプリに表示される

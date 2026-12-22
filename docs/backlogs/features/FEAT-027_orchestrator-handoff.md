@@ -1,13 +1,13 @@
-# FEAT-009 優先度ルーティングと引き継ぎ
+# FEAT-027 優先度ルーティングと引き継ぎ
 
-- 状態: DONE
+- ステータス: DONE
 - 優先度: P0
-- 依存: FEAT-003, FEAT-004, FEAT-008
+- 依存: FEAT-021, FEAT-022, FEAT-026
 
 ## 概要と設計
 状態管理・待機・切り替え・引き継ぎ文の生成。
 
-全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
+全体の設計は [architecture.md](../../design/client/architecture.md)、調査結果は [tech-selection.md](../../design/client/tech-selection.md)。
 
 ## 受け入れ基準
 - [x] 制限・認証切れ・異常終了・時間切れで切り替わる
