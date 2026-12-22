@@ -12,6 +12,8 @@ from llm_router.providers.base import AuthProbeResult, ProviderAdapter
 class GeminiAdapter(ProviderAdapter):
     name = "gemini"
     default_binary = "agy"
+    title = "Gemini(Antigravity)"
+    install_url = "https://antigravity.google/"
     rate_limit_patterns = ProviderAdapter.rate_limit_patterns + (
         re.compile(r"(?i)resource_exhausted"),
         re.compile(r"(?i)quota\s*exhausted"),

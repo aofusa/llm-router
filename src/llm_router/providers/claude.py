@@ -6,12 +6,18 @@ import os
 import re
 from pathlib import Path
 
-from llm_router.providers.base import AuthProbeResult, ProviderAdapter
+from llm_router.providers.base import AuthProbeResult, Launch, ProviderAdapter
 
 
 class ClaudeAdapter(ProviderAdapter):
     name = "claude"
     default_binary = "claude"
+    title = "Claude"
+    models = ("opus", "sonnet", "haiku", "fable")
+    efforts = ("low", "medium", "high", "xhigh", "max")
+    install_url = "https://code.claude.com/docs/en/setup"
+    interrupt_key = b"\x1b"
+    resumable = True
     rate_limit_patterns = ProviderAdapter.rate_limit_patterns + (
         re.compile(r"(?i)anthropic.*rate\s*limit"),
         re.compile(r"(?i)claude.*limit\s*reached"),
@@ -21,6 +27,16 @@ class ClaudeAdapter(ProviderAdapter):
         re.compile(r"(?i)claude\s+auth\s+login"),
         re.compile(r"(?i)anthropic_api_key"),
     )
+
+    def launch_command(self, launch: Launch) -> list[str]:
+        options = [
+            ("--resume" if launch.resume else "--session-id", launch.session_id),
+            ("--model", launch.model),
+            ("--effort", launch.effort),
+            ("--permission-mode", launch.permission_mode),
+            ("--settings", launch.settings_file),
+        ]
+        return self._with_options(self.build_start_command(), options) + [x for d in launch.add_dirs for x in ("--add-dir", d)]
 
     def build_login_command(self) -> list[str]:
         base = self.build_start_command()[0]

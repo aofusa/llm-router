@@ -70,6 +70,10 @@ class RouterSettings(BaseSettings):
     router_state_dir: str = Field(default=".llm-router", alias="ROUTER_STATE_DIR")
     router_workspace_dir: str = Field(default=".", alias="ROUTER_WORKSPACE_DIR")
 
+    # Chat history (SQLite under ROUTER_STATE_DIR unless a PostgreSQL URL is given)
+    database_url: str = Field(default="", alias="DATABASE_URL")
+    router_max_resident: int = Field(default=3, ge=1, le=100, alias="ROUTER_MAX_RESIDENT")
+
     # Timeouts / limits
     router_turn_timeout_sec: float = Field(default=300.0, gt=0, alias="ROUTER_TURN_TIMEOUT_SEC")
     router_idle_settle_sec: float = Field(default=2.0, gt=0, alias="ROUTER_IDLE_SETTLE_SEC")

@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import termios
 import time
+from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +80,25 @@ def _line_ansi(line: dict[int, pyte.screens.Char], cols: int) -> str:
     return "".join(out).rstrip() + "\x1b[0m"
 
 
+class _Screen(pyte.HistoryScreen):
+    """流れて消えた行を、文字列としても覚えておく(読み取りのたびに組み立て直さない)。"""
+
+    def reset(self) -> None:
+        super().reset()
+        self.past: deque[str] = deque(maxlen=5000)
+
+    def index(self) -> None:
+        top, bottom = self.margins or pyte.screens.Margins(0, self.lines - 1)
+        if self.cursor.y == bottom:
+            self.past.append(_line_text(self.buffer[top], self.columns))
+        super().index()
+
+    def erase_in_display(self, how: int = 0, *args: object, **kwargs: object) -> None:
+        super().erase_in_display(how, *args, **kwargs)
+        if how == 3:
+            self.past.clear()
+
+
 def strip_ansi(text: str) -> str:
     return ANSI_ESCAPE_RE.sub("", text)
 
@@ -88,7 +108,7 @@ class _PtyProcess:
     provider: str
     proc: subprocess.Popen[bytes]
     master_fd: int
-    screen: pyte.HistoryScreen
+    screen: _Screen
     stream: pyte.ByteStream
     log_path: Path
     socket_path: Path
@@ -179,7 +199,7 @@ class NativePtyBackend:
         flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
         fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
-        screen = pyte.HistoryScreen(self._default_cols, self._default_rows, history=5000)
+        screen = _Screen(self._default_cols, self._default_rows, history=5000)
         stream = pyte.ByteStream(screen)
         log_path = self._logs_dir / f"{name}.log"
         socket_path = short_socket_path(self._sockets_dir, f"{name}.sock")
@@ -376,10 +396,13 @@ class NativePtyBackend:
             payload += b"\r"
         await self.send_raw(provider, payload)
 
+    def accepts_paste(self, provider: str) -> bool:
+        sess = self._sessions.get(self._safe_provider_name(provider))
+        return bool(sess and _BRACKETED in sess.screen.mode)
+
     async def paste(self, provider: str, text: str) -> None:
         """1 回の貼り付けとして渡す。改行で途中送信されない。Enter は送らない。"""
-        sess = self._sessions.get(self._safe_provider_name(provider))
-        if sess and _BRACKETED in sess.screen.mode:
+        if self.accepts_paste(provider):
             await self.send_raw(provider, PASTE_OPEN + text.encode("utf-8") + PASTE_CLOSE)
         else:
             # 貼り付けに対応しない CLI では、改行がそのまま送信になってしまう
@@ -433,8 +456,7 @@ class NativePtyBackend:
         if not sess:
             return ""
         scr = sess.screen
-        rows = [*scr.history.top, *(scr.buffer[y] for y in range(scr.lines))]
-        return "\n".join(_line_text(x, scr.columns) for x in rows).rstrip()
+        return "\n".join([*scr.past, *(_line_text(scr.buffer[y], scr.columns) for y in range(scr.lines))]).rstrip()
 
     def _replay(self, sess: _PtyProcess) -> bytes:
         """今の画面を描き直すデータ。"""

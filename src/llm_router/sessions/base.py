@@ -31,6 +31,10 @@ class SessionBackend(Protocol):
         """Send text input to the session."""
         ...
 
+    def accepts_paste(self, provider: str) -> bool:
+        """Return True while the program in the session has bracketed paste turned on."""
+        ...
+
     async def paste(self, provider: str, text: str) -> None:
         """Paste text as one block without submitting it (newlines are preserved)."""
         ...

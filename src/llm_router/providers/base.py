@@ -18,6 +18,20 @@ DEVICE_CODE_RE = re.compile(
 
 
 @dataclass
+class Launch:
+    """CLI を対話画面で起動するときの条件。"""
+
+    model: str = ""
+    effort: str = ""
+    session_id: str = ""
+    resume: bool = False
+    permission_mode: str = ""
+    settings_file: str = ""
+    add_dirs: tuple[str, ...] = ()
+    trust_project: bool = False
+
+
+@dataclass
 class AuthProbeResult:
     authenticated: bool
     method: str
@@ -49,6 +63,14 @@ class ProviderAdapter:
         re.compile(r"(?m)READY>\s*$"),
     )
 
+    title: str = ""
+    models: tuple[str, ...] = ()
+    efforts: tuple[str, ...] = ()
+    install_url: str = ""
+    interrupt_key: bytes = b"\x03"
+    # 会話の番号を指定して再開できるか
+    resumable: bool = False
+
     def __init__(self, command_spec: str) -> None:
         self._command_spec = command_spec.strip() or self.default_binary
 
@@ -57,6 +79,24 @@ class ProviderAdapter:
         if not parts:
             raise ValueError(f"Empty command specification for provider {self.name}")
         return parts
+
+    def launch_command(self, launch: Launch) -> list[str]:
+        """対話画面で起動するコマンド。1 回だけ答えて終わる使い方(`-p` など)はしない。"""
+        return self.build_start_command()
+
+    @staticmethod
+    def _with_options(base: list[str], options: list[tuple[str, str]]) -> list[str]:
+        # 設定のコマンドに同じ指定があれば、そちらを優先する
+        return base + [x for k, v in options if v and k not in base for x in (k, v)]
+
+    def map_effort(self, effort: str) -> str:
+        """引き継ぎ先で使えない深さを、近い段階に読み替える。"""
+        order = ("low", "medium", "high", "xhigh", "max")
+        if not effort or effort in self.efforts:
+            return effort
+        if effort not in order:
+            return ""
+        return next((e for e in reversed(order[: order.index(effort) + 1]) if e in self.efforts), "")
 
     def build_login_command(self) -> list[str] | None:
         return None

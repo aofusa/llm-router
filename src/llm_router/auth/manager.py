@@ -23,11 +23,13 @@ class AuthManager:
         adapters: dict[str, ProviderAdapter],
         backend: SessionBackend,
         emit_event: Callable[[RouterEvent], Awaitable[None]],
+        release: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._settings = settings
         self._adapters = adapters
         self._backend = backend
         self._emit_event = emit_event
+        self._release = release or backend.stop
         self._watch_tasks: dict[str, asyncio.Task[None]] = {}
 
     def probe(self, provider: str) -> AuthProbeResult:
@@ -107,7 +109,7 @@ class AuthManager:
             return {"status": "unsupported", "auth_url": state.auth_url, "device_code": state.device_code}
 
         # Start or restart the session running the login command so the user can interact via Web xterm.js
-        await self._backend.stop(provider)
+        await self._release(provider)
         await self._backend.start(
             provider=provider,
             command=login_cmd,

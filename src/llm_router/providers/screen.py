@@ -33,7 +33,7 @@ class ApprovalPrompt:
 
 
 _TRUST = re.compile(r"(?i)(trust this (folder|workspace|directory)|trust the (files|contents)|do you trust)")
-_LOGIN = re.compile(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in)")
+_LOGIN = re.compile(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in|continue with google)")
 _BUSY = re.compile(r"(?i)((esc|ctrl\+c) to (interrupt|cancel|stop)|Starting session)")
 _OPTION = re.compile(r"^[\s│┃]*(❯|>)?\s*(\d)[.)]\s+(.+?)[\s│┃]*$")
 _PLAIN_READY = re.compile(r"^\s*[>❯›]\s*$|READY>\s*$")

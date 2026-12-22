@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from llm_router.models import RouteAction, RouteDecision
 from llm_router.providers.base import ProviderAdapter
+from llm_router.providers.screen import FailKind, classify_error_text
 
 
 class RuleDetector:
@@ -27,24 +28,23 @@ class RuleDetector:
                 source="rule",
             )
 
-        auth_match = adapter.detect_auth_required(output_text)
-        if auth_match:
+        # 回答の中で制限や認証を話題にしただけのときは反応しない
+        kind = classify_error_text(output_text)
+        if kind is FailKind.AUTH_REQUIRED:
             return RouteDecision(
                 action=RouteAction.FAILOVER_AUTH,
                 confidence=0.98,
-                reason=f"Authentication required detected: {auth_match}",
+                reason="Authentication required detected",
                 auth_hint=adapter.extract_oauth_url(output_text),
                 device_code=adapter.extract_device_code(output_text),
                 handoff_needed=True,
                 source="rule",
             )
-
-        rate_match = adapter.detect_rate_limit(output_text)
-        if rate_match:
+        if kind is FailKind.RATE_LIMITED:
             return RouteDecision(
                 action=RouteAction.FAILOVER_RATE_LIMIT,
                 confidence=0.98,
-                reason=f"Rate or quota limit detected: {rate_match}",
+                reason="Rate or quota limit detected",
                 handoff_needed=True,
                 source="rule",
             )

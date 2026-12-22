@@ -86,20 +86,19 @@ class TmuxBackend:
         # exec で置き換え、CLI が終わればウィンドウも閉じる(依頼文がシェルに届かない)
         cmd_str = " ".join(["exec", "env", *unset, *env_args, *[shlex.quote(c) for c in command]])
 
-        if not await self._session_exists():
-            await self._run_tmux(
-                "new-session", "-d", "-s", self._session_name, "-n", name, "-c", cwd, cmd_str
-            )
-        else:
-            await self._run_tmux(
-                "new-window", "-t", self._session_name, "-n", name, "-c", cwd, cmd_str
-            )
-
         log_path = self._logs_dir / f"{name}.log"
-        await self._run_tmux(
-            "pipe-pane", "-o", "-t", f"{self._session_name}:{name}", f"cat >> {shlex.quote(str(log_path))}",
-            check=False,
-        )
+        log_path.write_bytes(b"")
+        log_path.chmod(0o600)
+        target = f"{self._session_name}:{name}"
+        # 1 回の呼び出しにまとめ、起動直後の出力も記録に残す(貼り付けに対応するかをここから知る)
+        pipe = ["pipe-pane", "-o", "-t", target, f"cat >> {shlex.quote(str(log_path))}"]
+        if not await self._session_exists():
+            size = ["-x", "120", "-y", "40"]
+            await self._run_tmux("new-session", "-d", *size, "-s", self._session_name, "-n", name, "-c", cwd, cmd_str, ";", *pipe)
+            await self._run_tmux("set-option", "-t", self._session_name, "default-size", "120x40", check=False)
+            await self._run_tmux("set-option", "-t", self._session_name, "allow-rename", "off", check=False)
+        else:
+            await self._run_tmux("new-window", "-d", "-t", self._session_name, "-n", name, "-c", cwd, cmd_str, ";", *pipe)
         self._started.add(name)
         logger.info("Started TmuxBackend window %s:%s", self._session_name, name)
 
@@ -121,9 +120,19 @@ class TmuxBackend:
         if submit:
             await self._run_tmux("send-keys", "-t", target, "Enter")
 
+    def accepts_paste(self, provider: str) -> bool:
+        path = self._logs_dir / f"{self._safe_provider_name(provider)}.log"
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return False
+        return data.rfind(b"\x1b[?2004h") > data.rfind(b"\x1b[?2004l")
+
     async def paste(self, provider: str, text: str) -> None:
         """tmux のバッファ経由で貼り付ける。貼り付けに対応した CLI には 1 回の貼り付けとして届く。"""
         name = self._safe_provider_name(provider)
+        if not self.accepts_paste(name):
+            text = " ".join(text.split("\n"))
         buffer = f"lr-{name}"
         await self._run_tmux("load-buffer", "-b", buffer, "-", stdin=text)
         await self._run_tmux("paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", f"{self._session_name}:{name}")

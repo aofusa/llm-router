@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
@@ -137,7 +138,18 @@ def build_api_router(
             raise HTTPException(status_code=404, detail="Task not found")
 
         async def event_gen():
-            yield f"data: {task.model_dump_json()}\n\n"
+            last, beat = "", time.monotonic()
+            while True:
+                current = task.model_dump_json()
+                if current != last:
+                    last, beat = current, time.monotonic()
+                    yield f"data: {current}\n\n"
+                if task.completed_at:
+                    return
+                if time.monotonic() - beat > 15:
+                    beat = time.monotonic()
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(0.2)
 
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -196,13 +208,13 @@ def build_api_router(
                         )
                         continue
                     if isinstance(parsed, dict) and parsed.get("type") == "input":
-                        await orchestrator.backend.send_raw(
+                        await orchestrator.backend.user_input(
                             name, str(parsed.get("data", "")).encode("utf-8")
                         )
                         continue
                 except json.JSONDecodeError:
                     pass
-                await orchestrator.backend.send_raw(name, msg.encode("utf-8"))
+                await orchestrator.backend.user_input(name, msg.encode("utf-8"))
 
         out_task = asyncio.create_task(pump_output())
         in_task = asyncio.create_task(pump_input())

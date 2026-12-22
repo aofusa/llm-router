@@ -7,9 +7,12 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from llm_router.auth.manager import AuthManager
+from llm_router.chat import handoff as history_text
+from llm_router.chat.store import Database, Store, recover
 from llm_router.config import RouterSettings
 from llm_router.handoff.manager import HandoffManager
 from llm_router.models import (
@@ -23,7 +26,7 @@ from llm_router.models import (
     TaskResult,
     utc_now,
 )
-from llm_router.providers.base import ProviderAdapter
+from llm_router.providers.base import Launch, ProviderAdapter
 from llm_router.providers.claude import ClaudeAdapter
 from llm_router.providers.executors import LocalLlamaCppExecutor, OpenAICompatibleExecutor
 from llm_router.providers.gemini import GeminiAdapter
@@ -33,7 +36,9 @@ from llm_router.providers.registry import (
     ProvidersFileConfig,
     load_providers_config,
 )
+from llm_router.providers.screen import FailKind, classify_known_error
 from llm_router.router.local_llm import LocalRouterLLM, create_local_router_llm
+from llm_router.router.panes import Attempt, PaneManager, Turn, describe
 from llm_router.router.rule_detector import RuleDetector
 from llm_router.sessions.base import SessionBackend
 from llm_router.sessions.pty_backend import NativePtyBackend
@@ -66,6 +71,18 @@ def _adapter_for_config(cfg: ProviderConfig) -> ProviderAdapter:
     return ad
 
 
+class HostPlace:
+    """サーバを動かすユーザーの環境でそのまま CLI を動かす(アカウント機能が無効のとき)。"""
+
+    owner = ""
+
+    def __init__(self, workspace: Path) -> None:
+        self.workspace = workspace
+
+    def wrap(self, command: list[str], env: dict[str, str], cwd: str) -> tuple[list[str], dict[str, str]]:
+        return command, env
+
+
 class RoutingOrchestrator:
     """Coordinates persistent CLI sessions, local LLM execution, external HTTP providers, failover, and handoffs."""
 
@@ -80,6 +97,11 @@ class RoutingOrchestrator:
         self.settings = settings
         self.settings.ensure_directories()
         self.backend = backend or create_session_backend(settings)
+        self.panes = PaneManager(self.backend, settings.state_path)
+        self.place = HostPlace(settings.workspace_path)
+        self.db = Database(settings.state_path / "router.db", settings.database_url)
+        recover(self.db)
+        self.store = Store(self.db)
         self.rule_detector = RuleDetector()
         self.local_llm = local_llm or create_local_router_llm(settings)
         self.handoff = HandoffManager(settings.state_path, settings.workspace_path)
@@ -124,7 +146,7 @@ class RoutingOrchestrator:
             elif pcfg.type in ("openai_compatible", "anthropic_http"):
                 self._http_executors[pcfg.id] = OpenAICompatibleExecutor(pcfg, settings)
 
-        self.auth = AuthManager(settings, self.adapters, self.backend, self._emit_event)
+        self.auth = AuthManager(settings, self.adapters, self.backend, self._emit_event, self.panes.close)
 
         default_priority = list(pfile.default_priority) or [p.id for p in pfile.providers]
         default_enabled = {p.id: p.enabled for p in pfile.providers}
@@ -153,6 +175,7 @@ class RoutingOrchestrator:
         self._tasks: dict[str, TaskResult] = {}
         self._event_subscribers: set[asyncio.Queue[RouterEvent]] = set()
         self._integration_adapters: list[Any] = []
+        self._background: set[asyncio.Task[None]] = set()
         self._started = False
 
     def register_integration_adapter(self, adapter: Any) -> None:
@@ -168,6 +191,7 @@ class RoutingOrchestrator:
         if self._started:
             return
         self._started = True
+        await self.panes.start()
         if auto_start_providers:
             for name in self._priority:
                 st = self._states[name]
@@ -188,6 +212,7 @@ class RoutingOrchestrator:
             except Exception:
                 pass
         await self.auth.stop_all()
+        await self.panes.stop()
         await self.backend.stop_all()
         self._started = False
 
@@ -225,12 +250,9 @@ class RoutingOrchestrator:
             return st
 
         try:
-            await self.backend.start(
-                provider=provider,
-                command=adapter.build_start_command(),
-                env=adapter.build_env(),
-                cwd=str(self.settings.workspace_path),
-            )
+            if not self.backend.is_alive(provider):
+                self.panes.residents.pop(provider, None)
+                await self.panes.launch(self.place, provider, adapter, Launch(), str(self.settings.workspace_path), {}, pane=provider)
             st.status = ProviderStatus.READY
             st.last_error = None
             st.updated_at = utc_now()
@@ -244,8 +266,12 @@ class RoutingOrchestrator:
 
     async def restart_provider(self, provider: str) -> ProviderState:
         if self._provider_configs[provider].type == "cli_pty":
-            await self.backend.stop(provider)
+            await self._close_task_panes(provider)
         return await self.start_provider(provider)
+
+    async def _close_task_panes(self, provider: str) -> None:
+        await self.panes.close(provider)
+        await self.panes.close_where(lambda r: r.owner == "" and r.provider == provider and (r.conversation or "task:").startswith("task:"))
 
     def list_providers(self) -> list[ProviderState]:
         self._refresh_cooldowns()
@@ -282,7 +308,7 @@ class RoutingOrchestrator:
         if not enabled:
             st.status = ProviderStatus.DISABLED
             if self._provider_configs[provider].type == "cli_pty":
-                await self.backend.stop(provider)
+                await self._close_task_panes(provider)
         else:
             st.status = ProviderStatus.STARTING
             await self.start_provider(provider)
@@ -306,7 +332,7 @@ class RoutingOrchestrator:
     def _refresh_cooldowns(self) -> None:
         now = utc_now()
         for st in self._states.values():
-            if st.status == ProviderStatus.RATE_LIMITED and st.cooldown_until and now >= st.cooldown_until:
+            if st.status in (ProviderStatus.RATE_LIMITED, ProviderStatus.ERROR) and st.cooldown_until and now >= st.cooldown_until:
                 st.status = ProviderStatus.READY
                 st.cooldown_until = None
                 st.last_error = None
@@ -337,7 +363,16 @@ class RoutingOrchestrator:
         tid = f"task-{uuid.uuid4().hex[:12]}"
         result = TaskResult(task_id=tid, session_id=sid, status="running")
         self._tasks[tid] = result
+        while len(self._tasks) > 1000 and next(iter(self._tasks.values())).completed_at:
+            self._tasks.pop(next(iter(self._tasks)))
+        try:
+            return await self._run_task(result, prompt, preferred_provider)
+        except BaseException as exc:
+            result.status, result.error, result.completed_at = "failed", str(exc) or type(exc).__name__, utc_now()
+            raise
 
+    async def _run_task(self, result: TaskResult, prompt: str, preferred_provider: str | None) -> TaskResult:
+        sid, tid = result.session_id, result.task_id
         lock = self._get_session_lock(sid)
         async with lock:
             attempts: list[FailoverAttempt] = []
@@ -372,18 +407,6 @@ class RoutingOrchestrator:
                         )
                         continue
 
-                if pcfg.type == "cli_pty" and not self.backend.is_alive(provider):
-                    await self.start_provider(provider)
-                    if st.status != ProviderStatus.READY:
-                        attempts.append(
-                            FailoverAttempt(
-                                provider=provider,
-                                status="failed",
-                                reason=st.last_error or "failed_to_start",
-                            )
-                        )
-                        continue
-
                 effective_prompt = prompt
                 if prev_provider and prev_provider != provider:
                     summary = await self.local_llm.summarize_handoff(
@@ -401,7 +424,7 @@ class RoutingOrchestrator:
                     )
                     handoff_used = True
 
-                output_text, decision = await self._execute_on_provider(provider, sid, effective_prompt)
+                output_text, decision, wrote = await self._execute_on_provider(provider, sid, effective_prompt, result)
                 if decision.action == RouteAction.COMPLETE:
                     self._session_last_provider[sid] = provider
                     self.handoff.record_turn(
@@ -433,6 +456,7 @@ class RoutingOrchestrator:
                     await self._notify_task_completed(result)
                     return result
 
+                result.output = ""
                 # Handle failover transitions
                 last_partial_output = output_text
                 last_fail_reason = decision.reason
@@ -480,124 +504,116 @@ class RoutingOrchestrator:
                     )
                 )
 
+                if wrote:
+                    # 二重の投稿を避けるため、別のサービスで自動的にやり直さない
+                    result.output = output_text
+                    result.error = "The provider failed after writing to an external service. Check the result before retrying."
+                    break
+
             result.status = "failed"
             result.attempts = attempts
             result.handoff_used = handoff_used
-            result.error = "All enabled providers failed or are unavailable."
+            result.error = result.error or "All enabled providers failed or are unavailable."
             result.retry_after_sec = self._compute_retry_after()
             result.completed_at = utc_now()
             return result
 
     async def _execute_on_provider(
-        self, provider: str, session_id: str, prompt: str
-    ) -> tuple[str, RouteDecision]:
+        self, provider: str, session_id: str, prompt: str, result: TaskResult
+    ) -> tuple[str, RouteDecision, bool]:
+        """Run one turn. The last value tells whether an external service was written to."""
         st = self._states[provider]
         pcfg = self._provider_configs[provider]
         st.status = ProviderStatus.BUSY
         st.updated_at = utc_now()
 
-        if pcfg.type == "local_llamacpp":
-            output, decision = await self._local_executors[provider].execute(session_id, prompt)
+        if pcfg.type != "cli_pty":
+            output, decision = await self.execute_api(provider, session_id, prompt)
             if decision.action == RouteAction.COMPLETE:
                 st.status = ProviderStatus.READY
                 st.updated_at = utc_now()
-            return output, decision
+            return output, decision, False
 
-        if pcfg.type in ("openai_compatible", "anthropic_http"):
-            output, decision = await self._http_executors[provider].execute(session_id, prompt)
-            if decision.action == RouteAction.COMPLETE:
-                st.status = ProviderStatus.READY
-                st.updated_at = utc_now()
-            return output, decision
-
-        # cli_pty execution
         adapter = self.adapters[provider]
-        before = await self.backend.read_recent_output(provider, max_bytes=self.settings.router_max_output_bytes)
-        before_len = len(before)
-
-        single_line_prompt = " ".join(prompt.splitlines()).strip()
+        conversation = f"task:{session_id}"
+        turn = Turn(
+            on_text=lambda text: setattr(result, "output", text),
+            on_attention=lambda _pane, text: self._emit_soon("attention", provider, result, {"message": text}),
+            on_approval=lambda a: self._emit_soon("approval_required", provider, result, {"tool": a.tool, "question": a.question}),
+        )
         try:
-            await self.backend.send_input(provider, single_line_prompt, submit=True)
-        except Exception as exc:
-            return "", RouteDecision(
-                action=RouteAction.FAILOVER_ERROR,
-                confidence=1.0,
-                reason=f"Failed to write input to session: {exc}",
-                handoff_needed=True,
-                source="rule",
+            resident, known = await self.panes.acquire(
+                self.place, self.store, provider, adapter, Launch(), str(self.settings.workspace_path), {},
+                conversation, title=session_id, limit=self.settings.router_max_resident, primary=True,
             )
-
-        loop = asyncio.get_running_loop()
-        start_time = loop.time()
-        last_change_time = start_time
-        last_delta = ""
-        timed_out = False
-
-        while True:
-            await asyncio.sleep(0.1)
-            now = loop.time()
-            current = await self.backend.read_recent_output(
-                provider, max_bytes=self.settings.router_max_output_bytes
-            )
-            raw_delta = current[before_len:] if len(current) >= before_len else current
-            delta = self._strip_echo(raw_delta, single_line_prompt)
-
-            if delta != last_delta:
-                last_delta = delta
-                last_change_time = now
-
-            alive = self.backend.is_alive(provider)
-            exit_code = self.backend.get_exit_code(provider)
-
-            early = self.rule_detector.evaluate(
-                adapter=adapter,
-                output_text=delta,
-                process_alive=alive,
-                exit_code=exit_code,
-                timed_out=False,
-            )
-            if early is not None:
-                return delta.strip(), early
-
-            idle_elapsed = now - last_change_time
-            if delta.strip() and adapter.detect_prompt_ready(delta) and idle_elapsed >= 0.25:
-                break
-
-            if delta.strip() and idle_elapsed >= self.settings.router_idle_settle_sec:
-                break
-
-            if now - start_time >= self.settings.router_turn_timeout_sec:
-                timed_out = True
-                break
-
-        alive = self.backend.is_alive(provider)
-        exit_code = self.backend.get_exit_code(provider)
-        rule_decision = self.rule_detector.evaluate(
-            adapter=adapter,
-            output_text=last_delta,
-            process_alive=alive,
-            exit_code=exit_code,
-            timed_out=timed_out,
-        )
-        if rule_decision is not None:
-            return last_delta.strip(), rule_decision
-
-        llm_decision = await self.local_llm.classify_output(
-            provider=provider,
-            prompt_sent=prompt,
-            output_snippet=last_delta,
-        )
-        if llm_decision.action == RouteAction.COMPLETE:
+        except (OSError, ValueError, RuntimeError) as exc:
+            at = Attempt(kind=FailKind.UNAVAILABLE, detail=str(exc))
+        else:
+            if not known and self._session_last_provider.get(session_id) == provider:
+                prompt = self._with_history(session_id, prompt)
+            limit = self.settings.router_turn_timeout_sec
+            at = await self.panes.attempt(resident, prompt, turn, settle=self.settings.router_idle_settle_sec, idle=limit, total=limit)
+            if at.kind is None:
+                self.store.save_cli_session(conversation, provider, resident.session_id)
+        decision = await self.decide(provider, adapter, prompt, at)
+        if decision.action == RouteAction.COMPLETE:
             st.status = ProviderStatus.READY
             st.updated_at = utc_now()
-        return last_delta.strip(), llm_decision
+        return at.text, decision, at.wrote
 
-    @staticmethod
-    def _strip_echo(delta: str, prompt: str) -> str:
-        cleaned = delta.replace("\r\n", "\n").replace("\r", "\n")
-        if prompt and cleaned.startswith(prompt):
-            cleaned = cleaned[len(prompt):].lstrip("\n")
-        return cleaned
+    async def execute_api(self, provider: str, session_id: str, prompt: str) -> tuple[str, RouteDecision]:
+        """CLI ではないサービス(ローカルの GGUF、OpenAI 互換 HTTP)で実行する。"""
+        executor = self._local_executors.get(provider) or self._http_executors[provider]
+        return await executor.execute(session_id, prompt)
+
+    async def fail_kind(self, provider: str, prompt: str, at: Attempt) -> FailKind:
+        """理由の分からない失敗だけ、広めの規則とローカル LLM で種類を決める。"""
+        if at.kind is not FailKind.UNKNOWN:
+            return at.kind or FailKind.ERROR
+        if kind := classify_known_error(at.detail):
+            return kind
+        if not at.detail or not self.local_llm.is_ready():
+            return FailKind.ERROR
+        guess = await self.local_llm.classify_output(provider=provider, prompt_sent=prompt, output_snippet=at.detail)
+        return {
+            RouteAction.FAILOVER_RATE_LIMIT: FailKind.RATE_LIMITED,
+            RouteAction.FAILOVER_AUTH: FailKind.AUTH_REQUIRED,
+        }.get(guess.action, FailKind.ERROR)
+
+    async def decide(self, provider: str, adapter: ProviderAdapter, prompt: str, at: Attempt) -> RouteDecision:
+        if at.kind is None and not at.stopped:
+            return RouteDecision(action=RouteAction.COMPLETE, confidence=1.0, reason="Completed", handoff_needed=False, source="rule")
+        kind = await self.fail_kind(provider, prompt, at)
+        seen = f"{at.detail}\n{at.text}"
+        return RouteDecision(
+            action={
+                FailKind.RATE_LIMITED: RouteAction.FAILOVER_RATE_LIMIT,
+                FailKind.AUTH_REQUIRED: RouteAction.FAILOVER_AUTH,
+            }.get(kind, RouteAction.FAILOVER_ERROR),
+            confidence=0.98,
+            reason=describe(kind, at.detail),
+            auth_hint=adapter.extract_oauth_url(seen) if kind is FailKind.AUTH_REQUIRED else None,
+            device_code=adapter.extract_device_code(seen) if kind is FailKind.AUTH_REQUIRED else None,
+            handoff_needed=True,
+            source="rule",
+        )
+
+    def _with_history(self, session_id: str, prompt: str) -> str:
+        """CLI を起動し直して文脈を失ったとき、これまでのやり取りを添える。"""
+        past = []
+        for e in self.handoff.get_handoff_context(session_id)["recent_events"]:
+            if e.get("status") == "completed":
+                past += [
+                    {"role": "user", "content": str(e["prompt"]), "provider": ""},
+                    {"role": "assistant", "content": str(e["output"]), "provider": str(e["provider"])},
+                ]
+        return history_text.build(prompt, past, [])
+
+    def _emit_soon(self, kind: str, provider: str, result: TaskResult, payload: dict[str, Any]) -> None:
+        event = RouterEvent(event_type=kind, provider=provider, session_id=result.session_id, task_id=result.task_id, payload=payload)
+        task = asyncio.get_running_loop().create_task(self._emit_event(event))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     def _compute_retry_after(self) -> int:
         now = utc_now()
