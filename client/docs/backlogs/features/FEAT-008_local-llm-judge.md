@@ -5,7 +5,7 @@
 - 依存: FEAT-002
 
 ## 概要と設計
-構造化イベント → ルール → FunctionGemma の 3 段。評価用の事例集を作る。
+フックの通知 → 画面のエラー表示へのルール → FunctionGemma の 3 段。評価用の事例集を作る。
 
 全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
 

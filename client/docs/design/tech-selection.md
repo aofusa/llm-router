@@ -7,7 +7,7 @@
 ### Claude の認証
 - 第三者アプリは、claude.ai ログインを自アプリに組み込むこと、Free / Pro / Max などの資格で利用者の要求を中継すること、認証情報を収集・保管することを許されていない。
 - 一方、改変していない Claude Code に利用者が自分の契約でサインインすることは妨げられていない。製品内で Claude Code を動かす場合は商用規約への同意と条件の順守が要る。
-- 「デスクトップアプリが `claude -p` を起動する形」がどちらに当たるかは明記されていない。**配布前に Anthropic への確認が必要**。
+- 「デスクトップアプリが Claude Code を常駐させ、入力を代行する形」がどちらに当たるかは明記されていない。**配布前に Anthropic への確認が必要**。
 - 出典: https://code.claude.com/docs/en/legal-and-compliance , https://code.claude.com/docs/en/headless
 
 ### Cursor
@@ -24,7 +24,7 @@
 ### 外部アプリ: Claude の公式コネクタ
 - claude.ai で追加したコネクタは Claude Code で自動的に使える。サブスクリプションでのログイン時だけで、API キーや `setup-token` では使えない。
 - 手元の Claude Code 2.1.355 で、`claude mcp login <name>` が claude.ai コネクタにも対応することをヘルプで確認した。
-- `claude -p` の中ではログイン操作ができないため、事前に済ませる必要がある。**`-p` でコネクタが使えるかは明記がなく、試作で確かめる。**
+- 端末の対話セッションで使えることが案内されている。常駐方式はこれに当たる。
 - Slack: チャンネル・スレッドの閲覧、検索、送信ができる。ワークスペース管理者の承認の要否は未確認。
 - Notion: 検索、閲覧、作成、更新ができる。
 - Microsoft 365: 全プランで利用できる。SharePoint・OneDrive・Outlook・Teams が対象で、Teams への投稿と SharePoint のファイル更新もできる(管理者が制限できる)。**組織の Entra 全体管理者の承認が必要**。個人アカウントでは SharePoint と Teams は使えない。
@@ -35,6 +35,14 @@
 - Notion の公式 MCP は動的登録に対応し、アプリ登録が要らない。
 - Slack の公式 MCP は動的登録に対応せず、登録済みの Slack アプリが要る。そのため当面は Claude 経由を標準とする。
 - 出典: https://docs.grok.com/build/features/mcp-servers , https://developers.notion.com/guides/mcp/build-mcp-client , https://docs.slack.dev/ai/slack-mcp-server/developing
+
+### 常駐した CLI の状態を知る方法
+- Claude Code のフックは対話画面でも動く。`Stop`(応答完了。最終回答は `last_assistant_message`)、`StopFailure`(`rate_limit`、`authentication_failed` などの分類付き)、`PermissionRequest`、`Notification`、`Interrupt` がある。
+- 会話記録ファイルは書き込みが遅れることがあるとされるため、本文の取得には使わない。
+- Grok Build にも `Stop`、`StopFailure`、`Notification` などがある。`Stop` に回答本文が含まれるかは記載がない。設定の置き場所は `~/.grok/hooks/*.json`。
+- `--settings` で渡したフックが動くかは明記がなく、試作で確かめる。
+- 入力: 先頭の `/` はコマンド、`!` はシェル実行。`!` で始まる文字列の貼り付けでもシェル実行になる。中断は Claude が `Esc`、Grok が `Ctrl+C`。
+- 出典: https://code.claude.com/docs/en/hooks , https://code.claude.com/docs/en/interactive-mode , https://docs.grok.com/build/features/hooks , https://docs.grok.com/build/keyboard-shortcuts
 
 ### FunctionGemma
 - Gemma Terms of Use が適用される。同梱時は、規約の写し、所定の文言の Notice、利用制限の引き継ぎが必要。
@@ -53,8 +61,7 @@
 | 項目 | 採用 | 理由・見送った案 |
 |---|---|---|
 | ログイン | 管理シェルで公式 CLI を利用者が操作 | llm-router と同じ考え方。アプリ登録・トークン保管が不要になる。独自の OAuth は不採用 |
-| Claude との接続 | シェル内の実行役から `claude` を stream-json で起動 | 進捗とエラー種別を構造化して受け取れる。対話画面の読み取りは誤判定しやすい |
-| Grok / Cursor との接続 | ACP | 同上。旧 `cursor-agent` は互換で扱う |
+| LLM サービスとの接続 | CLI を対話画面のまま常駐させ、tty から入力する | 利用者の指定。`claude -p` や ACP は使わない。画面読み取りの弱さはフックで補う |
 | セッション管理 | アプリ内蔵の管理シェル + `attach` | tmux は Windows 標準で使えず、単一バイナリの条件に合わない |
 | 端末 | `portable-pty` + `xterm.js` | macOS と Windows(ConPTY)を同じ形で扱える |
 | ローカル LLM | `llama-cpp-2`、CPU のみ | GGUF をそのまま使える。ビルドに libclang が要る |

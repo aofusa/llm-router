@@ -8,13 +8,14 @@
 | R1 | Windows と macOS のデスクトップで動く |
 | R2 | 単一の実行ファイルとして配布でき、FunctionGemma を同梱する。gemma4:e2b は同梱しない |
 | R3 | Claude か Cursor(現 Grok Build)の少なくとも一方が使える |
-| R4 | Slack・Notion・SharePoint・Teams と連携できる |
+| R4 | Slack・Notion・SharePoint・Teams と連携できる(SharePoint・Teams は環境の用意まで保留) |
 | R5 | 使えるサービスを優先度順に選び、制限・認証切れ・障害時は次へ引き継ぐ |
 | R6 | チャット画面: 会話、履歴の閲覧と検索、画像とファイルの添付 |
 | R7 | モデルと思考の深さを会話ごとに明示して選べる(既定は「自動」) |
 | R8 | 設定画面: アカウント、モデル、優先度、プロキシ(HTTP / SOCKS5)、MCP、その他 |
 | R9 | 設定はアプリ内で完結する |
 | R11 | LLM サービスも外部アプリも CLI でログインする。アプリが管理するシェルに、利用者がアプリ内の端末または外部の端末から接続して操作できる |
+| R12 | LLM の CLI は対話画面のまま常駐させ、チャットの入力は tty からの文字入力として渡す |
 | R10 | Docker 上で Linux / Windows / macOS 向けにビルドするための Dockerfile を用意する |
 
 ## 追加(1.0 の後でもよい)

@@ -18,11 +18,11 @@
 | FEAT-011 | [CLI ログインと連携管理の共通部分](features/FEAT-011_cli-login-connectors.md) | P0 | TODO | FEAT-003, FEAT-004, FEAT-010, FEAT-018 |
 | FEAT-012 | [Notion 連携](features/FEAT-012_notion.md) | P0 | TODO | FEAT-011 |
 | FEAT-013 | [Slack 連携](features/FEAT-013_slack.md) | P0 | TODO | FEAT-011 |
-| FEAT-014 | [SharePoint / Teams 連携](features/FEAT-014_microsoft-365.md) | P0 | TODO | FEAT-011 |
+| FEAT-014 | [SharePoint / Teams 連携](features/FEAT-014_microsoft-365.md) | P0 | BLOCKED | FEAT-011 |
 | FEAT-015 | [配布物とクロスビルド](features/FEAT-015_distribution.md) | P0 | TODO | FEAT-002 |
 | FEAT-016 | [GitHub・Google・AWS 連携](features/FEAT-016_github-google-aws.md) | P2 | TODO | FEAT-011 |
 | FEAT-017 | [ChatGPT プロバイダ](features/FEAT-017_chatgpt-provider.md) | P2 | TODO | FEAT-009, FEAT-018 |
-| FEAT-018 | [管理シェルと接続口](features/FEAT-018_managed-shell.md) | P0 | TODO | FEAT-001 |
+| FEAT-018 | [管理シェルと CLI の常駐](features/FEAT-018_managed-shell.md) | P0 | TODO | FEAT-001 |
 
 ## 不具合
 なし
