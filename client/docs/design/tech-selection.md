@@ -39,7 +39,7 @@
 ### 常駐した CLI の状態を知る方法
 - Claude Code のフックは対話画面でも動く。`Stop`(応答完了。最終回答は `last_assistant_message`)、`StopFailure`(`rate_limit`、`authentication_failed` などの分類付き)、`PermissionRequest`、`Notification`、`Interrupt` がある。
 - 会話記録ファイルは書き込みが遅れることがあるとされるため、本文の取得には使わない。
-- Grok Build にも `Stop`、`StopFailure`、`Notification` などがある。`Stop` に回答本文が含まれるかは記載がない。設定の置き場所は `~/.grok/hooks/*.json`。
+- Grok Build にも `Stop`、`StopFailure`、`Notification` などがある。`Stop` に回答本文が含まれるかは記載がない。設定の置き場所は `~/.grok/hooks/*.json` のほか、信頼したフォルダの `.grok/hooks/*.json`(採用)。
 - `--settings` で渡したフックが動くかは明記がなく、試作で確かめる。
 - 入力: 先頭の `/` はコマンド、`!` はシェル実行。`!` で始まる文字列の貼り付けでもシェル実行になる。中断は Claude が `Esc`、Grok が `Ctrl+C`。
 - 出典: https://code.claude.com/docs/en/hooks , https://code.claude.com/docs/en/interactive-mode , https://docs.grok.com/build/features/hooks , https://docs.grok.com/build/keyboard-shortcuts
