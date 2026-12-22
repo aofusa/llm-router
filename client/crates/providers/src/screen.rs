@@ -9,7 +9,7 @@ pub enum ScreenState {
     /// 入力欄が空いている。
     Ready,
     Busy,
-    /// フォルダを信頼するかの確認。
+    /// フォルダを信頼するかの確認や、初回の設定。
     Trust,
     Login,
     /// 選択肢の表示中(承認など)。
@@ -23,8 +23,8 @@ fn is_rule(l: &str) -> bool {
 }
 
 pub(crate) fn state(kind: Kind, text: &str) -> ScreenState {
-    static TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(trust this (folder|workspace|directory)|trust the (files|contents)|do you trust)").unwrap());
-    static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in)").unwrap());
+    static TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(trust this (folder|workspace|directory)|trust the (files|contents)|do you trust|choose the text style that looks best)").unwrap());
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in|approve in your browser to finish signing in)").unwrap());
     static BUSY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)((esc|ctrl\+c) to (interrupt|cancel|stop)|Starting session)").unwrap());
     let lines: Vec<&str> = text.lines().collect();
     if TRUST.is_match(text) {
@@ -140,6 +140,14 @@ mod tests {
         assert_eq!(state(Kind::Claude, &ready), ScreenState::Ready);
         assert_eq!(state(Kind::Claude, &format!("✽ Working… (esc to interrupt)\n{ready}")), ScreenState::Busy);
         assert_eq!(state(Kind::Claude, "PS C:\\> "), ScreenState::Unknown);
+    }
+
+    #[test]
+    fn first_run_screens_need_the_user() {
+        let theme = " Let's get started.\n Choose the text style that looks best with your terminal\n ❯ ✔ Auto (match terminal)\n     Dark mode";
+        assert_eq!(state(Kind::Claude, theme), ScreenState::Trust);
+        let approve = "  Approve in your browser to finish signing in.\n  AAAA-BBBB\n  Waiting for approval…";
+        assert_eq!(state(Kind::Grok, approve), ScreenState::Login);
     }
 
     #[test]
