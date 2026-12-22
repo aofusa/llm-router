@@ -2,10 +2,10 @@
 
 - 状態: TODO
 - 優先度: P0
-- 依存: FEAT-001
+- 依存: FEAT-018
 
 ## 概要と設計
-ACP で接続する。agent / grok / cursor-agent を版の出力で見分ける。
+実行役から grok agent stdio(ACP)で接続する。agent / grok / cursor-agent を版の出力で見分ける。ログインは grok login。
 
 全体の設計は [architecture.md](../../design/architecture.md)、調査結果は [tech-selection.md](../../design/tech-selection.md)。
 

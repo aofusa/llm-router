@@ -21,22 +21,20 @@
 - オープンソースアプリ向けの別経路があるが、条件は未確認。
 - 出典: https://developers.openai.com/codex/app-server , https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 
-### Notion
-- 公式 MCP(`https://mcp.notion.com/mcp`)が動的クライアント登録と PKCE に対応し、事前のアプリ登録が要らない。
-- 更新トークンは毎回入れ替わる。古いものを再使用すると許可全体が失効するため、更新を直列化する。
-- localhost への戻り先の可否は明記がなく、試作で確かめる。
-- 出典: https://developers.notion.com/guides/mcp/build-mcp-client
+### 外部アプリ: Claude の公式コネクタ
+- claude.ai で追加したコネクタは Claude Code で自動的に使える。サブスクリプションでのログイン時だけで、API キーや `setup-token` では使えない。
+- 手元の Claude Code 2.1.355 で、`claude mcp login <name>` が claude.ai コネクタにも対応することをヘルプで確認した。
+- `claude -p` の中ではログイン操作ができないため、事前に済ませる必要がある。**`-p` でコネクタが使えるかは明記がなく、試作で確かめる。**
+- Slack: チャンネル・スレッドの閲覧、検索、送信ができる。ワークスペース管理者の承認の要否は未確認。
+- Notion: 検索、閲覧、作成、更新ができる。
+- Microsoft 365: 全プランで利用できる。SharePoint・OneDrive・Outlook・Teams が対象で、Teams への投稿と SharePoint のファイル更新もできる(管理者が制限できる)。**組織の Entra 全体管理者の承認が必要**。個人アカウントでは SharePoint と Teams は使えない。
+- 出典: https://code.claude.com/docs/en/mcp , https://code.claude.com/docs/en/authentication , https://claude.com/connectors/slack , https://claude.com/connectors/notion , https://support.claude.com/en/articles/12542951 , https://support.claude.com/en/articles/15183774-connect-to-microsoft-365
 
-### Slack
-- PKCE によりシークレットなしのデスクトップアプリが可能(ユーザー権限のみ)。更新トークンは 30 日で切れる。
-- 公式 MCP は Marketplace 掲載アプリか社内アプリしか使えず、動的登録もない。**Slack アプリの登録が必須**。
-- MCP の説明ではシークレットが必要とされ、PKCE の説明と食い違う。MCP で通らなければ Web API を直接使う。
-- 出典: https://docs.slack.dev/ai/slack-mcp-server/developing , https://docs.slack.dev/authentication/using-pkce
-
-### SharePoint / Teams(Microsoft Graph)
-- Entra ID へのアプリ登録が必須。チャネルの読み取り(`ChannelMessage.Read.All`)は**組織の管理者の同意が必要**。送信(`ChannelMessage.Send`)とチャット(`Chat.Read`)は不要とされる(要約経由の確認)。
-- チャネルの読み書きとサイト検索は個人用 Microsoft アカウントでは使えない。`Sites.Read.All` の同意要否は未確認。
-- 出典: https://learn.microsoft.com/en-us/graph/api/channel-list-messages , https://learn.microsoft.com/en-us/graph/api/site-search
+### 外部アプリ: Grok から使う場合
+- `grok mcp add` / `grok mcp login` で、OAuth に対応した MCP サーバへログインできる。grok.com 側のコネクタが CLI で使えるかは記載がない。
+- Notion の公式 MCP は動的登録に対応し、アプリ登録が要らない。
+- Slack の公式 MCP は動的登録に対応せず、登録済みの Slack アプリが要る。そのため当面は Claude 経由を標準とする。
+- 出典: https://docs.grok.com/build/features/mcp-servers , https://developers.notion.com/guides/mcp/build-mcp-client , https://docs.slack.dev/ai/slack-mcp-server/developing
 
 ### FunctionGemma
 - Gemma Terms of Use が適用される。同梱時は、規約の写し、所定の文言の Notice、利用制限の引き継ぎが必要。
@@ -54,13 +52,14 @@
 
 | 項目 | 採用 | 理由・見送った案 |
 |---|---|---|
-| Claude との接続 | `claude` を stream-json で起動 | 進捗・エラー種別を構造化して受け取れる。画面文字列の解析は誤判定しやすい |
+| ログイン | 管理シェルで公式 CLI を利用者が操作 | llm-router と同じ考え方。アプリ登録・トークン保管が不要になる。独自の OAuth は不採用 |
+| Claude との接続 | シェル内の実行役から `claude` を stream-json で起動 | 進捗とエラー種別を構造化して受け取れる。対話画面の読み取りは誤判定しやすい |
 | Grok / Cursor との接続 | ACP | 同上。旧 `cursor-agent` は互換で扱う |
-| セッション管理 | アプリ内の管理機構 | tmux は Windows 標準で使えず、単一バイナリの条件に合わない |
-| 端末 | `portable-pty` + `xterm.js` | ログインと手動操作用。Windows は ConPTY |
+| セッション管理 | アプリ内蔵の管理シェル + `attach` | tmux は Windows 標準で使えず、単一バイナリの条件に合わない |
+| 端末 | `portable-pty` + `xterm.js` | macOS と Windows(ConPTY)を同じ形で扱える |
 | ローカル LLM | `llama-cpp-2`、CPU のみ | GGUF をそのまま使える。ビルドに libclang が要る |
 | 保存 | SQLite(FTS5) | 履歴検索と設定を 1 か所で安全に更新できる。config.json は採用しない |
-| 秘密情報 | OS の資格情報ストアに主鍵、トークンは暗号化して SQLite | Windows の資格情報は 1 件の大きさに上限があり、長いトークンが入らない恐れがある |
+| 秘密情報 | 各 CLI に任せる | アプリが持つのはプロキシのパスワードだけ(OS の資格情報ストア) |
 | 画面 | ビルド不要の ES Modules | Node.js ビルドを禁じる llm-router と同じ画面を共有できる |
-| 連携 | 公式 MCP を優先、なければ REST | 自作部分を減らす |
+| 連携 | LLM の CLI の公式コネクタ / MCP | 自作の接続部と、独自の MCP ゲートウェイは不要になった |
 | サーバ版 | llm-router は Python のまま改修 | Rust の共通コアにすれば二重実装は減るが、「ビルド不要・Python 中心」の方針と既存コードを捨てることになる |
