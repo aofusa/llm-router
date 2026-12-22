@@ -1,4 +1,4 @@
-// 本体との通信。デスクトップは Tauri、Web 版(llm-router)は HTTP で、同じ名前の操作を呼ぶ。
+// 本体との通信。デスクトップは Tauri、Web 版(サーバ)は HTTP で、同じ名前の操作を呼ぶ。
 const T = globalThis.__TAURI__;
 export const desktop = !!T;
 

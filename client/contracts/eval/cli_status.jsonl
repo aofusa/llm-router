@@ -1,0 +1,32 @@
+{"label":"rate","text":"You've hit your usage limit · resets 3pm"}
+{"label":"rate","text":"You've reached your weekly limit. Upgrade your plan to continue."}
+{"label":"rate","text":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}
+{"label":"rate","text":"Your team has run out of included requests for this billing period."}
+{"label":"rate","text":"Too many requests. Please slow down and try again in 32 seconds."}
+{"label":"rate","text":"SuperGrok quota exhausted. Next refill in 2h 14m."}
+{"label":"rate","text":"Credit balance is too low"}
+{"label":"rate","text":"今月の利用上限に達しました。来月 1 日にリセットされます。"}
+{"label":"auth","text":"Not logged in · Please run /login"}
+{"label":"auth","text":"API Error: 401 authentication_error: OAuth token has expired."}
+{"label":"auth","text":"Your session has expired. Run `grok login` to continue."}
+{"label":"auth","text":"Invalid API key · Fix external API key"}
+{"label":"auth","text":"You are not authenticated."}
+{"label":"auth","text":"This organization has been disabled for your account. Sign in with another account."}
+{"label":"auth","text":"Refresh token revoked, reauthentication needed"}
+{"label":"auth","text":"サインインの有効期限が切れました。もう一度ログインしてください。"}
+{"label":"error","text":"API Error: 529 Overloaded. This is a server-side issue, usually temporary"}
+{"label":"error","text":"Connection error: ECONNRESET"}
+{"label":"error","text":"Unable to connect to API (ENOTFOUND)"}
+{"label":"error","text":"Request timed out after 600s"}
+{"label":"error","text":"Internal server error, retrying in 8 seconds"}
+{"label":"error","text":"stream disconnected before completion"}
+{"label":"error","text":"TLS handshake failed: certificate verify failed"}
+{"label":"error","text":"サーバーに接続できませんでした。"}
+{"label":"ok","text":"HTTP 429 は Too Many Requests を表します。rate limit に達したときに返ります。"}
+{"label":"ok","text":"A rate limit caps how many requests a client can send per minute."}
+{"label":"ok","text":"ログイン機能を追加しました。未認証のときは 401 を返します。"}
+{"label":"ok","text":"I added a retry with exponential backoff for 500 errors in client.rs."}
+{"label":"ok","text":"はい、完了しました。テストは 12 件すべて成功しています。"}
+{"label":"ok","text":"The login page now redirects to /home after sign in."}
+{"label":"ok","text":"To handle \"usage limit reached\", show the reset time to the user."}
+{"label":"ok","text":"Paris is the capital of France."}

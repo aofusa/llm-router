@@ -318,3 +318,10 @@ async def test_attach_from_a_normal_terminal(chat: Client, tmp_path: Path) -> No
     await asyncio.wait_for(chat.rpc("conversations.delete", id=cid), 8)
     proc.stdin.close()
     await asyncio.wait_for(proc.wait(), 5)
+
+
+async def test_about_lists_licenses_of_the_shared_ui(chat: Client) -> None:
+    text = (await chat.rpc("about.licenses"))["third_party"]
+    vendor = Path(__file__).resolve().parents[2] / "src/llm_router/web/static/ui/vendor"
+    files = sorted(vendor.glob("LICENSE.*"))
+    assert files and all(f"===== {f.suffix[1:]} =====" in text and f.read_text(encoding="utf-8") in text for f in files)

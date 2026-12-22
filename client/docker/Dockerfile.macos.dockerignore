@@ -1,0 +1,11 @@
+# デスクトップアプリのビルドに使うものだけを渡す
+*
+!client/Cargo.toml
+!client/Cargo.lock
+!client/crates
+!client/src-tauri
+!client/licenses
+!client/contracts
+!client/models/functiongemma-270m-it-q8_0.gguf
+!src/llm_router/web/static/ui
+client/src-tauri/gen

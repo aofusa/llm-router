@@ -1,0 +1,15 @@
+{"label":"rate","text":"Slow down! You've sent a lot of messages. Capacity frees up at 18:00."}
+{"label":"rate","text":"Monthly allowance used. Purchase additional capacity or wait until renewal."}
+{"label":"rate","text":"You have no remaining premium requests."}
+{"label":"rate","text":"Free tier exhausted for today."}
+{"label":"rate","text":"本日の利用回数を使い切りました。明日もう一度お試しください。"}
+{"label":"auth","text":"We couldn't verify your identity. Open the browser to continue."}
+{"label":"auth","text":"Access denied: credentials missing"}
+{"label":"auth","text":"Your subscription seat was removed by the administrator."}
+{"label":"auth","text":"No account is connected."}
+{"label":"auth","text":"資格情報が無効です。"}
+{"label":"error","text":"Something went wrong. Please try again."}
+{"label":"error","text":"upstream returned an empty reply"}
+{"label":"error","text":"The model produced no output (stop reason: refusal parsing failure)"}
+{"label":"error","text":"DNS lookup failed for api.x.ai"}
+{"label":"error","text":"一時的な障害が発生しています。"}

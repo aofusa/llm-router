@@ -2,6 +2,8 @@
 
 複数の対話型LLM CLI（`claude` / `grok` / `agy`）を永続セッション上で維持し、CPU専用・テキストオンリーモードのローカルLLMを用いて優先度ルーティング、異常検知、自動フェイルオーバ、モデル間作業引き継ぎを行うPython製ルーティングアプリケーションです。
 
+Windows / macOS 向けのデスクトップアプリ `app-connector`(Rust + Tauri)は [client/](client/README.md) にあります。以下はサーバの説明です。
+
 ## 主な特徴
 
 - **永続セッション管理**: デフォルトは外部依存ゼロの `NativePtyBackend`（Python標準 `pty` + `pyte`）。`tmux` がインストールされている環境では `SESSION_BACKEND=tmux` で `TmuxBackend` へ切替可能。
@@ -63,7 +65,7 @@ ROUTER_LLM_MODEL=gemma4:e2b python3.12 -m llm_router.main --model-path /path/to/
 
 ## 利用方法 (Web / REST API / MCP)
 
-- **チャット画面**: `http://127.0.0.1:8080/` を開き、`ROUTER_API_TOKEN` でログインします。会話の履歴と検索、画像・ファイルの添付、モデルと思考の深さの選択、書き込みの承認、CLI の端末、設定(優先度・プロキシ・MCP・Slack / Notion の連携)が使えます。デスクトップ版 `app-connector` と同じ画面です。
+- **チャット画面**: `http://127.0.0.1:8080/` を開き、`ROUTER_API_TOKEN` でログインします。会話の履歴と検索、画像・ファイルの添付、モデルと思考の深さの選択、書き込みの承認、CLI の端末、設定(優先度・プロキシ・MCP・Slack / Notion の連携)が使えます。デスクトップアプリと同じ画面です。
 - **管理ダッシュボード**: 従来の画面は `/dashboard` にあります。
 - **REST API (`curl`)**:
   ```bash

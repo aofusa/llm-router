@@ -1,6 +1,7 @@
 # 開発バックログ (Backlog)
 
-本ファイルは `llm-router` の機能開発チケットおよびバグチケットの一覧を管理する。
+本ファイルは `llm-router`(サーバと、`client/` のデスクトップアプリ)の機能開発チケットおよびバグチケットの一覧を管理する。
+デスクトップアプリのチケットはタイトルに `[クライアント]` を付ける。番号はサーバと共通の連番とする。
 各チケットの詳細な設計・調査内容・受け入れ基準は、機能開発であれば `docs/backlogs/features/`、バグであれば `docs/backlogs/bugs/` に配置する。
 
 ## ステータス定義
@@ -34,6 +35,25 @@
 | FEAT-016 | 外部アプリ連携の管理 | P1 | REVIEW | FEAT-014, FEAT-015 | [FEAT-016_connectors.md](features/FEAT-016_connectors.md) |
 | FEAT-017 | アカウント機能(オプション) | P2 | DONE | FEAT-013, FEAT-014, FEAT-015, FEAT-016 | [FEAT-017_optional-accounts.md](features/FEAT-017_optional-accounts.md) |
 | FEAT-018 | ユーザー権限だけで動く隔離 | P1 | DONE | FEAT-017 | [FEAT-018_unprivileged-isolation.md](features/FEAT-018_unprivileged-isolation.md) |
+| FEAT-019 | [クライアント] ワークスペースの骨組みとリモートビルド手順 | P0 | REVIEW | なし | [FEAT-019_project-skeleton.md](features/FEAT-019_project-skeleton.md) |
+| FEAT-020 | [クライアント] 単一バイナリと FunctionGemma 埋め込みの試作 | P0 | DONE | FEAT-019 | [FEAT-020_single-binary-spike.md](features/FEAT-020_single-binary-spike.md) |
+| FEAT-021 | [クライアント] Claude プロバイダ | P0 | DONE | FEAT-036 | [FEAT-021_claude-provider.md](features/FEAT-021_claude-provider.md) |
+| FEAT-022 | [クライアント] Grok Build(旧 Cursor)プロバイダ | P0 | REVIEW | FEAT-036 | [FEAT-022_grok-cursor-provider.md](features/FEAT-022_grok-cursor-provider.md) |
+| FEAT-023 | [クライアント] 保存・履歴・検索 | P0 | DONE | FEAT-019 | [FEAT-023_storage-history.md](features/FEAT-023_storage-history.md) |
+| FEAT-024 | [クライアント] チャット画面 | P0 | REVIEW | FEAT-021, FEAT-023 | [FEAT-024_chat-ui.md](features/FEAT-024_chat-ui.md) |
+| FEAT-025 | [クライアント] 画像とファイルの添付 | P0 | DONE | FEAT-021, FEAT-024 | [FEAT-025_attachments.md](features/FEAT-025_attachments.md) |
+| FEAT-026 | [クライアント] 判定器(ルール + FunctionGemma) | P0 | DONE | FEAT-020 | [FEAT-026_local-llm-judge.md](features/FEAT-026_local-llm-judge.md) |
+| FEAT-027 | [クライアント] 優先度ルーティングと引き継ぎ | P0 | DONE | FEAT-021, FEAT-022, FEAT-026 | [FEAT-027_orchestrator-handoff.md](features/FEAT-027_orchestrator-handoff.md) |
+| FEAT-028 | [クライアント] 設定画面とプロキシ | P0 | REVIEW | FEAT-023 | [FEAT-028_settings-proxy.md](features/FEAT-028_settings-proxy.md) |
+| FEAT-029 | [クライアント] CLI ログインと連携管理の共通部分 | P0 | REVIEW | FEAT-021, FEAT-022, FEAT-028, FEAT-036 | [FEAT-029_cli-login-connectors.md](features/FEAT-029_cli-login-connectors.md) |
+| FEAT-030 | [クライアント] Notion 連携 | P0 | REVIEW | FEAT-029 | [FEAT-030_notion.md](features/FEAT-030_notion.md) |
+| FEAT-031 | [クライアント] Slack 連携 | P0 | REVIEW | FEAT-029 | [FEAT-031_slack.md](features/FEAT-031_slack.md) |
+| FEAT-032 | [クライアント] SharePoint / Teams 連携 | P0 | BLOCKED | FEAT-029 | [FEAT-032_microsoft-365.md](features/FEAT-032_microsoft-365.md) |
+| FEAT-033 | [クライアント] 配布物とクロスビルド | P0 | REVIEW | FEAT-020 | [FEAT-033_distribution.md](features/FEAT-033_distribution.md) |
+| FEAT-034 | [クライアント] GitHub・Google・AWS 連携 | P2 | TODO | FEAT-029 | [FEAT-034_github-google-aws.md](features/FEAT-034_github-google-aws.md) |
+| FEAT-035 | [クライアント] ChatGPT プロバイダ | P2 | TODO | FEAT-027, FEAT-036 | [FEAT-035_chatgpt-provider.md](features/FEAT-035_chatgpt-provider.md) |
+| FEAT-036 | [クライアント] 管理シェルと CLI の常駐 | P0 | REVIEW | FEAT-019 | [FEAT-036_managed-shell.md](features/FEAT-036_managed-shell.md) |
+| FEAT-037 | デスクトップアプリ app-connector のリポジトリ統合 | P1 | DONE | FEAT-015, FEAT-033 | [FEAT-037_integrate-client.md](features/FEAT-037_integrate-client.md) |
 
 ---
 
@@ -51,4 +71,5 @@
 ## チケット運用ルール
 1. 新規機能やバグが発生したら、まず本 `backlog.md` に採番（`FEAT-NNN` / `BUG-NNN`）して追記し、対応する詳細ファイルを `features/` または `bugs/` に作成する。
 2. 設計変更・調査結果・検証ログは該当チケットファイルへ随時追記し、完了時にステータスを `DONE` へ更新する。
-3. 関連設計書: [要件定義書](../design/requirements.md) / [システム設計書](../design/architecture.md) / [技術選定・比較評価](../design/tech-selection.md)
+3. クライアントの P0 は、クライアントの 1.0 に必須のもの。順番は [作業計画](../design/client/work-plan.md) に従う。
+4. 関連設計書: [要件定義書](../design/requirements.md) / [システム設計書](../design/architecture.md) / [技術選定・比較評価](../design/tech-selection.md)
