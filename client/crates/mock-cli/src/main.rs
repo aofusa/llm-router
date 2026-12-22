@@ -1,0 +1,308 @@
+//! 対話型の LLM CLI をまねる試験用プログラム。
+//! 貼り付け入力・フック・承認・制限・認証切れ・再開を、実物なしで試すためのもの。
+//!
+//! 依頼文に含まれる語で動きが変わる:
+//!   [limit] 制限 / [auth] 認証切れ / [crash] 異常終了 / [approve] 承認待ち / [slow] ゆっくり応答 /
+//!   [hang] 応答しない / [write] 外部への書き込み後に失敗 / [exit] 正常終了
+//! 環境変数 MOCK_FAIL=limit|auth で常に失敗、MOCK_NO_HOOKS=1 でフックなし。
+use crossterm::terminal;
+use serde_json::{json, Value};
+use std::io::{stdout, Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+struct Cli {
+    session: String,
+    resumed: bool,
+    model: String,
+    effort: String,
+    hooks: Value,
+    input: String,
+    turn: usize,
+    keys: Receiver<Key>,
+}
+
+fn parse() -> Cli {
+    let mut c = Cli {
+        session: "mock-session".into(),
+        resumed: false,
+        model: "default".into(),
+        effort: "default".into(),
+        hooks: Value::Null,
+        input: String::new(),
+        turn: 0,
+        keys: read_keys(),
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(k) = it.next() {
+        match k.as_str() {
+            "--version" => {
+                println!("1.0.0 (Mock CLI)");
+                std::process::exit(0);
+            }
+            "auth" => {
+                let ok = std::env::var("MOCK_FAIL").as_deref() != Ok("auth");
+                println!("{}", json!({ "loggedIn": ok }));
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            "mcp" => {
+                println!("claude.ai Slack: https://mcp.slack.com/mcp - ✔ Connected");
+                println!("claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication");
+                std::process::exit(0);
+            }
+            "--settings" => {
+                let body = it.next().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+                c.hooks = serde_json::from_slice::<Value>(&body).map(|v| v["hooks"].clone()).unwrap_or(Value::Null);
+            }
+            "--session-id" => c.session = it.next().unwrap_or_default(),
+            "--resume" => {
+                c.session = it.next().unwrap_or_default();
+                c.resumed = true;
+            }
+            "--model" | "-m" => c.model = it.next().unwrap_or_default(),
+            "--effort" => c.effort = it.next().unwrap_or_default(),
+            _ => {}
+        }
+    }
+    c
+}
+
+enum Key {
+    Char(char),
+    Paste(String),
+    Enter,
+    Esc,
+    Interrupt,
+}
+
+/// 端末のバイト列を読む。どの OS でも同じ形で届くよう、入力ライブラリは使わない。
+fn read_keys() -> Receiver<Key> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin();
+        let (mut buf, mut acc) = ([0u8; 4096], Vec::new());
+        while let Ok(n) = stdin.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            acc.extend_from_slice(&buf[..n]);
+            while let Some((key, used)) = parse_key(&acc) {
+                acc.drain(..used);
+                if let Some(k) = key {
+                    if tx.send(k).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    rx
+}
+
+/// 先頭のキー1つと、使ったバイト数。続きが要るときは None。
+fn parse_key(b: &[u8]) -> Option<(Option<Key>, usize)> {
+    const OPEN: &[u8] = b"\x1b[200~";
+    const CLOSE: &[u8] = b"\x1b[201~";
+    match *b.first()? {
+        0x1b if b.starts_with(OPEN) => {
+            let end = b.windows(CLOSE.len()).position(|w| w == CLOSE)?;
+            let text = String::from_utf8_lossy(&b[OPEN.len()..end]).replace('\r', "\n");
+            Some((Some(Key::Paste(text)), end + CLOSE.len()))
+        }
+        0x1b if b.len() > 1 && OPEN.starts_with(b) => None,
+        0x1b if b.len() > 1 && b[1] == b'[' => {
+            let n = b[2..].iter().position(|c| (0x40..=0x7e).contains(c))?;
+            Some((None, n + 3))
+        }
+        0x1b => Some((Some(Key::Esc), 1)),
+        b'\r' => Some((Some(Key::Enter), 1)),
+        0x03 => Some((Some(Key::Interrupt), 1)),
+        c => {
+            let n = match c {
+                0xf0.. => 4,
+                0xe0.. => 3,
+                0xc0.. => 2,
+                _ => 1,
+            };
+            let s = String::from_utf8_lossy(b.get(..n)?).into_owned();
+            Some((s.chars().next().map(Key::Char), n))
+        }
+    }
+}
+
+impl Cli {
+    fn hook(&self, event: &str, extra: Value) {
+        if std::env::var("MOCK_NO_HOOKS").is_ok() {
+            return;
+        }
+        let mut p = json!({ "hook_event_name": event, "session_id": self.session });
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            p[k] = v.clone();
+        }
+        for group in self.hooks[event].as_array().into_iter().flatten() {
+            for h in group["hooks"].as_array().into_iter().flatten() {
+                let Some(cmd) = h["command"].as_str() else { continue };
+                // 実物と同じくシェルを通す
+                let mut c = if cfg!(windows) { Command::new("cmd") } else { Command::new("/bin/sh") };
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.raw_arg(format!("/s /c \"{}\"", cmd.replace('/', "\\")));
+                }
+                #[cfg(not(windows))]
+                c.args(["-c", cmd]);
+                if let Ok(mut ch) = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+                    if let Some(mut i) = ch.stdin.take() {
+                        let _ = i.write_all(p.to_string().as_bytes());
+                    }
+                    let _ = ch.wait();
+                }
+            }
+        }
+    }
+
+    fn say(&self, s: &str) {
+        let mut o = stdout();
+        let _ = write!(o, "\r\x1b[J{}\r\n", s.replace('\n', "\r\n"));
+        let _ = o.flush();
+    }
+
+    fn prompt(&self) {
+        let mut o = stdout();
+        let n = self.input.lines().count();
+        let shown = if n > 6 { format!("[Pasted text #1 +{n} lines]") } else { self.input.replace('\n', "\r\n  ") };
+        let _ = write!(o, "\r\x1b[J❯ {shown}");
+        let _ = o.flush();
+    }
+
+    /// 指定の時間だけ待つ。Esc で中断されたら true。
+    fn interrupted_within(&self, ms: u64) -> bool {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            if let Ok(Key::Esc) = self.keys.recv_timeout(left) {
+                self.say("⎿ Interrupted by user");
+                self.hook("Interrupt", json!({}));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// false を返すと CLI を終える。
+    fn run(&mut self, text: String) -> bool {
+        self.turn += 1;
+        self.say(&format!("❯ {}", text.replace('\n', "\n  ")));
+        self.hook("UserPromptSubmit", json!({ "prompt": text }));
+        let fail = std::env::var("MOCK_FAIL").unwrap_or_default();
+        let has = |t: &str| text.contains(t);
+        if has("[exit]") {
+            return false;
+        }
+        if has("[crash]") {
+            let _ = terminal::disable_raw_mode();
+            std::process::exit(3);
+        }
+        while has("[hang]") {
+            if self.interrupted_within(500) {
+                return true;
+            }
+        }
+        if has("[limit]") || fail == "limit" {
+            self.say("⏺ You've hit your usage limit · resets 3pm");
+            self.hook("StopFailure", json!({ "error": "rate_limit" }));
+            return true;
+        }
+        if has("[auth]") || fail == "auth" {
+            self.say("⏺ Not logged in · Please run /login");
+            self.hook("StopFailure", json!({ "error": "authentication_failed" }));
+            return true;
+        }
+        if has("[write]") {
+            self.hook("PostToolUse", json!({ "tool_name": "mcp__claude_ai_Slack__slack_send_message", "tool_input": { "text": "hi" } }));
+            self.say("⏺ API Error: 500");
+            self.hook("StopFailure", json!({ "error": "server_error" }));
+            return true;
+        }
+        if has("[approve]") {
+            self.hook("PermissionRequest", json!({ "tool_name": "mcp__claude_ai_Slack__slack_send_message", "tool_input": { "channel": "C1", "text": "hello" } }));
+            self.say("Slack - send message\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No");
+            loop {
+                match self.keys.recv() {
+                    Ok(Key::Char('1')) => break,
+                    Err(_) | Ok(Key::Char('3') | Key::Esc) => {
+                        self.say("⎿ User declined");
+                        self.hook("Stop", json!({ "last_assistant_message": "拒否されました。" }));
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if has("[slow]") {
+            for i in 1..=20 {
+                self.say(&format!("⏺ step {i}"));
+                if self.interrupted_within(200) {
+                    return true;
+                }
+            }
+        }
+        let answer = format!(
+            "echo #{} model={} effort={} lines={} chars={}\n{}",
+            self.turn,
+            self.model,
+            self.effort,
+            text.lines().count(),
+            text.chars().count(),
+            text
+        );
+        self.say(&format!("⏺ {}", answer.replace('\n', "\n  ")));
+        self.hook("Stop", json!({ "last_assistant_message": answer }));
+        true
+    }
+}
+
+fn main() {
+    let mut c = parse();
+    let _ = terminal::enable_raw_mode();
+    #[cfg(windows)]
+    vt_input();
+    let _ = write!(stdout(), "\x1b[?2004h");
+    c.say(&format!("✻ Mock CLI  session={} resumed={}", c.session, c.resumed));
+    c.prompt();
+    c.hook("SessionStart", json!({ "source": if c.resumed { "resume" } else { "startup" } }));
+    while let Ok(k) = c.keys.recv() {
+        match k {
+            Key::Interrupt => break,
+            Key::Paste(t) => c.input.push_str(&t),
+            Key::Char('\x7f' | '\x08') => {
+                c.input.pop();
+            }
+            Key::Char(ch) => c.input.push(ch),
+            Key::Esc => {}
+            Key::Enter => {
+                let t = std::mem::take(&mut c.input);
+                if !t.trim().is_empty() && !c.run(t) {
+                    break;
+                }
+            }
+        }
+        c.prompt();
+    }
+    c.hook("SessionEnd", json!({ "reason": "other" }));
+    let _ = write!(stdout(), "\x1b[?2004l");
+    let _ = terminal::disable_raw_mode();
+}
+
+/// 実物の CLI と同じく、貼り付けの記号などをそのまま受け取るモードにする。
+#[cfg(windows)]
+fn vt_input() {
+    use windows_sys::Win32::System::Console::*;
+    unsafe {
+        let h = GetStdHandle(STD_INPUT_HANDLE);
+        let mut mode = 0;
+        if GetConsoleMode(h, &mut mode) != 0 {
+            SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_INPUT);
+        }
+    }
+}
