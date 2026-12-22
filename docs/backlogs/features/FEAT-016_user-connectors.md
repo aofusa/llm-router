@@ -5,10 +5,11 @@
 - 依存: FEAT-013, FEAT-015
 
 ## 概要・設計
-Slack・Notion・SharePoint・Teams の OAuth と承認付きの操作。
+利用者専用の環境で CLI にログインし、Slack・Notion・SharePoint・Teams を承認付きで操作する。
 
 詳細: [server-edition.md](../../design/server-edition.md)
 
 ## 受け入れ基準
-- [ ] トークンが暗号化される
+- [ ] 他の利用者の資格情報を、LLM が実行するコマンドからも読めない
+- [ ] 一般の利用者が自由なシェルを使えない
 - [ ] 承認していない書き込みが実行されない
