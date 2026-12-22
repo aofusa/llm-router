@@ -1,11 +1,13 @@
-import { rpc, onEvent, openUrl, licenses, pickFolder, desktop } from './bridge.js';
+import { rpc, onEvent, openUrl, licenses, pickFolder, signOut, desktop } from './bridge.js';
 import { $, el, time } from './dom.js';
 import * as terminal from './terminal.js';
 import { S, stateText, login, load, openConversation } from './app.js';
 
-const TABS = { services: 'サービス', connectors: '連携', mcp: 'MCP', proxy: 'プロキシ', chat: '会話と承認', look: '表示と履歴', audit: '操作の記録', about: 'このアプリ' };
+const TABS = { services: 'サービス', connectors: '連携', mcp: 'MCP', proxy: 'プロキシ', chat: '会話と承認', look: '表示と履歴', audit: '操作の記録', account: 'アカウント', about: 'このアプリ' };
 let tab = 'services', draft, note = '';
 
+// 自由なシェルと任意の場所を使えるか(Web 版の一般の利用者だけ使えない)
+const free = () => S.info.free_shell !== false;
 const title = (id) => S.catalog.find((c) => c.id === id)?.title ?? id;
 const root = $('#settings');
 
@@ -60,10 +62,10 @@ const views = {
           el('label', {}, 'モデル', choice(p.model, { '': 'CLI の既定', ...Object.fromEntries(models.map((m) => [m, m])) }, (v) => set(i, { model: v }))),
           el('label', {}, '思考の深さ', choice(p.effort, { '': 'CLI の既定', ...Object.fromEntries(cat.efforts.map((m) => [m, m])) }, (v) => set(i, { effort: v }))),
           el('label', {}, '選択肢に加えるモデル名', text(p.extra_models.join(', '), (v) => set(i, { extra_models: v.split(/[,\s]+/).filter(Boolean) }))),
-          el('label', {}, 'CLI の場所', text(p.command, (v) => set(i, { command: v }), { placeholder: '自動で探す' }))),
+          cat.cli !== false && free() ? el('label', {}, 'CLI の場所', text(p.command, (v) => set(i, { command: v }), { placeholder: '自動で探す' })) : null),
         el('div', { class: 'actions', style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:12px' },
           el('button', { onclick: () => set(i, { enabled: !p.enabled }) }, p.enabled ? '無効にする' : '有効にする'),
-          st.state === 'missing' ? el('button', { onclick: () => openUrl(cat.install_url) }, '導入方法を見る') : el('button', { onclick: run(() => login(p.id)) }, 'ログイン'),
+          st.state === 'missing' ? el('button', { onclick: () => openUrl(cat.install_url) }, '導入方法を見る') : cat.cli !== false ? el('button', { onclick: run(() => login(p.id)) }, 'ログイン') : null,
           ['rate_limited', 'error', 'auth_required'].includes(st.state) ? el('button', { onclick: run(async () => { S.providers = await rpc('providers.reset', { id: p.id }); draw(); }) }, '今すぐ使えるようにする') : null));
       }),
       el('button', { onclick: run(async () => { S.providers = await rpc('providers.refresh'); note = '確認しました'; draw(); }) }, '状態を確認する')];
@@ -85,7 +87,7 @@ const views = {
           el('td', {}, s.name && /^[\w-]+$/.test(s.name) ? el('button', { class: 'quiet danger', onclick: act('mcp.remove', { provider: s.provider, name: s.name }) }, '削除') : ''))) : el('tr', {}, el('td', { colSpan: 4, class: 'dim' }, 'まだ確認していません。')))),
       el('button', { onclick: run(async () => { S.connectors = await rpc('connectors.refresh'); note = '確認しました'; draw(); }) }, '一覧を取得する'),
       el('h2', {}, '追加'), row('サービス', choice(f.provider, Object.fromEntries(draft.providers.filter((p) => p.enabled).map((p) => [p.id, title(p.id)])), (v) => { f.provider = v; })),
-      row('名前', text('', (v) => { f.name = v; }), '英数字・ハイフン・下線'), row('URL または起動コマンド', text('', (v) => { f.target = v; }), '例: https://example.com/mcp、npx -y some-mcp-server'),
+      row('名前', text('', (v) => { f.name = v; }), '英数字・ハイフン・下線'), row(free() ? 'URL または起動コマンド' : 'URL', text('', (v) => { f.target = v; }), free() ? '例: https://example.com/mcp、npx -y some-mcp-server' : '例: https://example.com/mcp'),
       el('button', { style: 'margin-top:12px', onclick: (e) => act('mcp.add', f)(e) }, '追加する')];
   },
   proxy() {
@@ -93,7 +95,7 @@ const views = {
     const manual = p.mode === 'http' || p.mode === 'socks5';
     let password = '';
     return [el('h2', {}, 'プロキシ'), el('p', { class: 'dim' }, 'CLI とこのアプリの通信に使います。HTTP と SOCKS5 の切り替えは、動作中の CLI にもすぐ効きます。'),
-      row('方式', choice(p.mode, { none: '使わない', system: 'OS の設定に従う', http: 'HTTP', socks5: 'SOCKS5' }, (mode) => set({ mode }))),
+      row('方式', choice(p.mode, { none: '使わない', system: desktop ? 'OS の設定に従う' : 'サーバの環境変数に従う', http: 'HTTP', socks5: 'SOCKS5' }, (mode) => set({ mode }))),
       manual ? [row('ホスト', text(p.host, (host) => { p.host = host; }, { placeholder: 'proxy.example.com' })), row('ポート', number(p.port || '', (port) => { p.port = port; })),
         row('利用者名', text(p.username, (username) => { p.username = username; }), '認証がなければ空のまま'),
         row('パスワード', el('input', { type: 'password', autocomplete: 'off', placeholder: S.info.proxy_password_set ? '保存済み(変えるときだけ入力)' : '', onchange: (e) => { password = e.target.value; } }), desktop ? 'OS の資格情報ストアに保管します' : 'サーバに保管します')] : null,
@@ -106,14 +108,14 @@ const views = {
     const folder = el('div', { style: 'display:flex;gap:8px' }, text(draft.default_cwd, (v) => save({ default_cwd: v }), { placeholder: S.info.workspace }), desktop ? el('button', { onclick: run(async () => { const d = await pickFolder(); if (d) await save({ default_cwd: d }); }) }, '選ぶ') : null);
     return [el('h2', {}, '会話と承認'),
       row('操作の承認', choice(draft.permission_mode, { default: 'そのつど確認する', acceptEdits: 'ファイルの編集は自動で許可', plan: '計画だけ立てる' }, (v) => save({ permission_mode: v })), '外部サービスへの書き込みは、どの設定でも確認します。'),
-      row('既定の作業フォルダ', folder, 'CLI がファイルを読み書きする場所です。'),
+      !free() ? null : row('既定の作業フォルダ', folder, 'CLI がファイルを読み書きする場所です。'),
       row('同時に常駐させる会話', number(draft.max_resident, (v) => save({ max_resident: v })), '超えた分は終了し、次に使うときに再開します。1 つあたり数百 MB のメモリを使います。'),
       row('CLI を先に起動しておく', check(draft.prewarm, (v) => save({ prewarm: v }))),
       row('指定したサービスでも切り替える', check(draft.switch_when_pinned, (v) => save({ switch_when_pinned: v })), 'オフのときは、使えない場合に確認します。'),
       row('時間切れ(分)', number(draft.idle_timeout_min, (v) => save({ idle_timeout_min: v })), 'CLI の表示がこの時間止まったら、次のサービスに切り替えます。'),
       row('再び試すまで(分)', number(draft.cooldown_min, (v) => save({ cooldown_min: v })), '利用制限になったサービスを休ませる時間です。'),
-      row('曖昧なエラーを FunctionGemma で判定', check(draft.local_llm, (v) => save({ local_llm: v })), 'この端末の中だけで動きます。回答は作りません。'),
-      row('シェル', text(draft.shell, (v) => save({ shell: v }), { placeholder: '自動' }))];
+      row('曖昧なエラーを FunctionGemma で判定', check(draft.local_llm, (v) => save({ local_llm: v })), desktop ? 'この端末の中だけで動きます。回答は作りません。' : 'サーバの中だけで動きます。回答は作りません。'),
+      !free() ? null : row('シェル', text(draft.shell, (v) => save({ shell: v }), { placeholder: '自動' }))];
   },
   look() {
     return [el('h2', {}, '表示'), row('外観', choice(draft.theme, { system: 'OS に合わせる', light: '明るい', dark: '暗い' }, (v) => save({ theme: v }))),
@@ -125,16 +127,37 @@ const views = {
     rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
     return [el('h2', {}, '操作の記録'), el('p', { class: 'dim' }, '外部サービスへの書き込みと承認の記録です。新しい順に 200 件まで表示します。'), el('table', { class: 'plain' }, body)];
   },
+  account() {
+    const me = S.info.user, pw = {};
+    const secret = (k, auto) => el('input', { type: 'password', autocomplete: auto, onchange: (e) => { pw[k] = e.target.value; } });
+    const out = [el('h2', {}, 'アカウント'), me ? el('p', {}, `${me.name}(${me.role === 'admin' ? '管理者' : '一般'})`) : el('p', { class: 'dim' }, 'API トークンで開いています。'), el('button', { onclick: run(signOut) }, 'サインアウト')];
+    if (!me) return out;
+    out.push(el('h2', {}, 'パスワードを変える'), row('今のパスワード', secret('current', 'current-password')), row('新しいパスワード', secret('password', 'new-password'), '12 文字以上'),
+      el('button', { style: 'margin-top:12px', onclick: run(async () => { await rpc('account.password', pw); note = 'パスワードを変えました'; draw(); }) }, '変える'));
+    if (me.role !== 'admin') return out;
+    const body = el('tbody'), add = { role: 'member' };
+    const list = async () => body.replaceChildren(...(await rpc('users.list')).map((u) => {
+      const set = (change) => run(async () => { await rpc('users.update', { id: u.id, ...change }); await list(); });
+      return el('tr', {}, el('td', {}, u.name), el('td', {}, u.role === 'admin' ? '管理者' : '一般'), el('td', { class: 'dim' }, u.disabled ? '停止中' : ''),
+        el('td', {}, u.name === me.name ? '' : [el('button', { class: 'quiet', onclick: set({ role: u.role === 'admin' ? 'member' : 'admin' }) }, u.role === 'admin' ? '一般にする' : '管理者にする'), el('button', { class: 'quiet', onclick: set({ disabled: !u.disabled }) }, u.disabled ? '再開する' : '停止する')]));
+    }));
+    list().catch((e) => { note = e.message; });
+    out.push(el('h2', {}, '利用者'), el('table', { class: 'plain' }, body), el('h2', {}, '利用者を加える'), row('利用者名', text('', (v) => { add.name = v; }, { autocomplete: 'off' })),
+      row('最初のパスワード', el('input', { type: 'password', autocomplete: 'new-password', onchange: (e) => { add.password = e.target.value; } }), '12 文字以上。本人に伝え、変えてもらってください。'),
+      row('役割', choice('member', { member: '一般', admin: '管理者' }, (v) => { add.role = v; })),
+      el('button', { style: 'margin-top:12px', onclick: run(async () => { await rpc('users.create', add); note = `${add.name} を加えました`; draw(); }) }, '加える'));
+    return out;
+  },
   about() {
     const box = el('div');
     licenses().then((l) => box.replaceChildren(el('h2', {}, 'FunctionGemma'), el('pre', { class: 'notice' }, l.gemma), el('button', { onclick: () => openUrl(l.gemma_terms) }, '利用規約を開く'), el('h2', {}, '使用しているソフトウェア'), el('pre', { class: 'notice' }, l.third_party))).catch(() => {});
-    return [el('h2', {}, 'このアプリ'), el('p', {}, `app-connector ${S.info.version}`), el('p', { class: 'dim' }, 'MIT OR Apache-2.0'), box];
+    return [el('h2', {}, 'このアプリ'), el('p', {}, `${desktop ? 'app-connector' : 'llm-router'} ${S.info.version}`), el('p', { class: 'dim' }, 'MIT OR Apache-2.0'), box];
   },
 };
 
 function draw() {
   if (root.hidden) return;
-  const tabs = Object.entries(TABS).map(([k, l]) => el('button', { class: 'quiet', role: 'tab', 'aria-selected': k === tab, onclick: () => { tab = k; note = ''; draft = structuredClone(S.settings); draw(); } }, l));
+  const tabs = Object.entries(TABS).filter(([k]) => k !== 'account' || !desktop).map(([k, l]) => el('button', { class: 'quiet', role: 'tab', 'aria-selected': k === tab, onclick: () => { tab = k; note = ''; draft = structuredClone(S.settings); draw(); } }, l));
   root.replaceChildren(el('div', { class: 'wrap' }, el('div', { class: 'top' }, el('h1', { class: 'grow' }, '設定'), el('button', { onclick: close }, '会話に戻る')), el('nav', { role: 'tablist' }, tabs),
     el('p', { role: 'status', class: 'dim', style: 'min-height:26px' }, note), ...views[tab]().flat().filter(Boolean)));
 }

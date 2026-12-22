@@ -1,4 +1,4 @@
-import { rpc, onEvent, listen, saveText, onFileDrop, toBase64, pickFolder } from './bridge.js';
+import { rpc, onEvent, listen, saveText, onFileDrop, toBase64, pickFolder, desktop } from './bridge.js';
 import { $, el, markdown, dialog, confirmBox, promptBox, time } from './dom.js';
 import * as terminal from './terminal.js';
 import { showSettings } from './settings.js';
@@ -430,8 +430,11 @@ export async function load() {
   const b = await rpc('bootstrap');
   Object.assign(S, { providers: b.providers, catalog: b.catalog, conversations: b.conversations, connectors: b.connectors, running: new Set(b.running), approvals: b.approvals, info: b });
   applySettings(b.settings);
+  // 一般の利用者(Web 版)には自由なシェルを出さない
+  $('#new-shell').hidden = b.free_shell === false;
 }
 
+if (!desktop) document.title = 'llm-router';
 await listen(async () => { await load(); if (S.id) openConversation(S.id); });
 await load();
 newConversation();

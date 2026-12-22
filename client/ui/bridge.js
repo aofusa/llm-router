@@ -7,7 +7,7 @@ export const onEvent = (f) => handlers.push(f);
 const deliver = (e) => handlers.forEach((f) => f(e));
 
 function csrf() {
-  return document.cookie.split('; ').find((c) => c.startsWith('csrf_token='))?.slice(11) ?? '';
+  return document.cookie.split('; ').find((c) => c.startsWith('llm_router_csrf='))?.slice(16) ?? '';
 }
 
 export async function rpc(name, args = {}) {
@@ -56,6 +56,12 @@ export async function saveText(name, text) {
   a.click();
   URL.revokeObjectURL(a.href);
   return true;
+}
+
+// Web 版だけの操作
+export async function signOut() {
+  await fetch('/api/v1/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': decodeURIComponent(csrf()) } });
+  location.href = '/';
 }
 
 export const licenses = () => (T ? T.core.invoke('licenses') : rpc('about.licenses'));
