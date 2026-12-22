@@ -28,6 +28,10 @@
 | FEAT-010 | 外部連携アダプタ共通基盤と GitHub Self-Hosted Runner 連携 | P2 | DONE | FEAT-007, FEAT-009 | [FEAT-010_adapter-base-github-runner.md](features/FEAT-010_adapter-base-github-runner.md) |
 | FEAT-011 | Slack 連携アダプタ (メンション・チャンネル・スレッド継続応答) | P2 | DONE | FEAT-010 | [FEAT-011_slack-adapter.md](features/FEAT-011_slack-adapter.md) |
 | FEAT-012 | Notion 連携アダプタ (調査結果・入出力の構造化自動書き出し) | P2 | DONE | FEAT-010 | [FEAT-012_notion-adapter.md](features/FEAT-012_notion-adapter.md) |
+| FEAT-013 | アカウント管理と SQLite / 外部 DB | P0 | TODO | FEAT-007 | [FEAT-013_accounts-sqlite.md](features/FEAT-013_accounts-sqlite.md) |
+| FEAT-014 | 構造化接続と会話ごとのセッション | P0 | TODO | FEAT-013 | [FEAT-014_structured-sessions.md](features/FEAT-014_structured-sessions.md) |
+| FEAT-015 | チャット・設定画面と履歴 | P0 | TODO | FEAT-013, FEAT-014 | [FEAT-015_chat-ui.md](features/FEAT-015_chat-ui.md) |
+| FEAT-016 | 利用者ごとの外部連携 | P1 | TODO | FEAT-013, FEAT-015 | [FEAT-016_user-connectors.md](features/FEAT-016_user-connectors.md) |
 
 ---
 
@@ -35,7 +39,10 @@
 
 | チケットID | タイトル | 重大度 | ステータス | 関連チケット | 詳細ファイル |
 |---|---|---|---|---|---|
-| (現在登録なし) | - | - | - | - | - |
+| BUG-001 | 全会話が 1 つの CLI セッションを共有している | 高 | TODO | FEAT-014 | [BUG-001_shared-session-context.md](bugs/BUG-001_shared-session-context.md) |
+| BUG-002 | 回答文の語句を制限と誤判定する | 高 | TODO | FEAT-014 | [BUG-002_rate-limit-false-positive.md](bugs/BUG-002_rate-limit-false-positive.md) |
+| BUG-003 | プロンプトの改行が失われる | 中 | TODO | FEAT-014 | [BUG-003_prompt-newlines-lost.md](bugs/BUG-003_prompt-newlines-lost.md) |
+| BUG-004 | SSE が途中経過を流さない | 中 | TODO | FEAT-014 | [BUG-004_sse-not-streaming.md](bugs/BUG-004_sse-not-streaming.md) |
 
 ---
 
