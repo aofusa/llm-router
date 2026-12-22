@@ -12,7 +12,7 @@ export function el(tag, props = {}, ...children) {
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'class') e.className = v;
     else if (k in e && k !== 'list') e[k] = v;
-    else e.setAttribute(k, v === true ? '' : v);
+    else e.setAttribute(k, v === true && !k.startsWith('aria-') ? '' : v);
   }
   e.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return e;

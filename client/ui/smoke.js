@@ -158,6 +158,7 @@ async function main() {
     for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'look', 'audit', 'about']) {
       showSettings(t);
       await sleep(150);
+      check(document.querySelectorAll('#settings [aria-selected=true]').length === 1, '選んだタブが強調されていない');
       seen.push(`${t}:${$('#settings').innerText.length}`);
     }
     await openConversation(S.id);
