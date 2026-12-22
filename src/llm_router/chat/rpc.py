@@ -15,7 +15,7 @@ from llm_router.chat.engine import NEW_TITLE, Engine, SendOptions
 from llm_router.chat.proxy import ProxyError, dial, resolve
 from llm_router.chat.settings import ProxySettings, check_word
 
-_LICENSES = Path(__file__).resolve().parent.parent / "web" / "static" / "ui" / "LICENSES.txt"
+_VENDOR = Path(__file__).resolve().parent.parent / "web" / "static" / "ui" / "vendor"
 
 GEMMA_TERMS_URL = "https://gemma.ai/resources/terms"
 GEMMA_NOTICE = "Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms"
@@ -170,7 +170,8 @@ async def call(e: Engine, name: str, a: dict[str, Any]) -> Any:
         case "audit.list":
             return st.audit_list(200)
         case "about.licenses":
-            return {"gemma": GEMMA_NOTICE, "gemma_terms": GEMMA_TERMS_URL, "third_party": _LICENSES.read_text(encoding="utf-8")}
+            texts = [f"===== {f.suffix[1:]} =====\n\n{f.read_text(encoding='utf-8')}" for f in sorted(_VENDOR.glob("LICENSE.*"))]
+            return {"gemma": GEMMA_NOTICE, "gemma_terms": GEMMA_TERMS_URL, "third_party": "\n".join(texts)}
         case _:
             raise ValueError(f"知らない操作です: {name}")
     return None

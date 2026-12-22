@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "io.github.aofusa.app-connector",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../../src/llm_router/web/static/ui"
   },
   "app": {
     "windows": [],

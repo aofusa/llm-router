@@ -52,7 +52,7 @@ for p in crates():
         missing.append(f"{label}  ({p['license']})")
     for t in found:
         by_text.setdefault(" ".join(t.split()), (t, []))[1].append(label)
-for f in sorted((ROOT / "ui/vendor").glob("LICENSE.*")):
+for f in sorted((ROOT.parent / "src/llm_router/web/static/ui/vendor").glob("LICENSE.*")):
     name = {"xterm": "xterm.js", "fit": "@xterm/addon-fit", "marked": "marked", "purify": "DOMPurify"}[f.suffix[1:]]
     summary.append(f"{name}  (画面に同梱)")
     t = f.read_text(encoding="utf-8").strip()

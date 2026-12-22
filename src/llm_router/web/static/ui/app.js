@@ -434,7 +434,7 @@ export async function load() {
   $('#new-shell').hidden = b.free_shell === false;
 }
 
-if (!desktop) document.title = 'llm-router';
+if (desktop) document.title = 'app-connector';
 await listen(async () => { await load(); if (S.id) openConversation(S.id); });
 await load();
 newConversation();

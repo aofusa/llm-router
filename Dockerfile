@@ -1,4 +1,5 @@
-# Amazon Linux 2023 based container for llm-router (no Rust/C/Node.js build steps)
+# Amazon Linux 2023 based container for the llm-router server (no Rust/C/Node.js build steps).
+# The desktop app is not part of this image: see client/docker/ for its cross builds.
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023
 
 ARG INCLUDE_FUNCTIONGEMMA=true

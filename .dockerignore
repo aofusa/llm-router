@@ -1,0 +1,10 @@
+# サーバのイメージに要らないもの。デスクトップアプリは client/docker/ でビルドする
+.git
+.env
+.venv
+.llm-router
+client
+docs
+tests
+workspace
+**/__pycache__

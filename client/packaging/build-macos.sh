@@ -23,7 +23,7 @@ app="$out/app-connector.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "${CARGO_TARGET_DIR:-target}/$target/release/app-connector" "$app/Contents/MacOS/"
 cp src-tauri/icons/icon.icns "$app/Contents/Resources/"
-cp licenses/GEMMA_NOTICE.txt licenses/GEMMA_TERMS.txt licenses/THIRD_PARTY.txt LICENSE-MIT LICENSE-APACHE "$app/Contents/Resources/"
+cp licenses/GEMMA_NOTICE.txt licenses/GEMMA_TERMS.txt licenses/THIRD_PARTY.txt ../LICENSE-MIT ../LICENSE-APACHE "$app/Contents/Resources/"
 sed -e "s/@VERSION@/$version/g" -e "s/@MINOS@/$MACOSX_DEPLOYMENT_TARGET/" packaging/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
