@@ -19,6 +19,27 @@ pub fn guard_leading(input: &str) -> String {
     }
 }
 
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace() && !matches!(c, '│' | '|' | '┃')).collect()
+}
+
+/// 貼り付けた文が画面に現れたか。長文は CLI が `[Pasted text #1 +N lines]` のように畳む。
+pub fn paste_visible(before: &str, after: &str, prompt: &str) -> bool {
+    let (b, a) = (squash(before), squash(after));
+    let folded = |s: &str| s.matches("[Pasted").count() + s.matches("lines]").count();
+    if folded(&a) > folded(&b) {
+        return true;
+    }
+    let mut lines = prompt.lines().map(squash).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or_default();
+    let last = lines.next_back().unwrap_or_else(|| first.clone());
+    let head: String = first.chars().take(16).collect();
+    let skip = last.chars().count().saturating_sub(16);
+    let tail: String = last.chars().skip(skip).collect();
+    // 欄が小さいと先頭か末尾のどちらかしか見えない
+    [head, tail].iter().any(|n| !n.is_empty() && a.matches(n.as_str()).count() > b.matches(n.as_str()).count())
+}
+
 /// CLI が端末に投げる問い合わせに答える。画面を開いていないときも CLI を待たせないため、本体側で答える。
 #[derive(Default)]
 pub struct QueryResponder {
@@ -121,6 +142,14 @@ mod tests {
             assert!(guard_leading(s).starts_with("依頼: "));
         }
         assert_eq!(guard_leading("こんにちは"), "こんにちは");
+    }
+
+    #[test]
+    fn paste_is_confirmed_by_its_text_not_by_any_change() {
+        assert!(!paste_visible("❯ Try", "❯ Try\n auto mode on", "こんにちは"));
+        assert!(paste_visible("│ > │", "│ > 一行目 こん │\n│ にちは │", "一行目 こんにちは"));
+        assert!(paste_visible("❯", "❯ [Pasted text #1 +300 lines]", "a\nb"));
+        assert!(!paste_visible("❯ a\nっていうa", "❯ a\nっていうa !", "っていうa"));
     }
 
     #[test]

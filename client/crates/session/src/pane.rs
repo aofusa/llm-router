@@ -228,7 +228,10 @@ impl Pane {
 
     /// 現在見えている画面。
     pub fn screen(&self) -> String {
-        self.state.lock().unwrap().parser.screen().contents()
+        let st = self.state.lock().unwrap();
+        let screen = st.parser.screen();
+        let rows: Vec<String> = screen.rows(0, screen.size().1).collect();
+        rows.join("\n").trim_end().to_string()
     }
 
     /// 流れて消えた行も含む全文。
@@ -310,7 +313,6 @@ impl Pane {
         let clean = text::guard_leading(&text::sanitize(prompt));
         let clean = clean.trim_end();
         let before = self.screen();
-        let seq = self.output_seq();
         // Windows では ConPTY が貼り付けモードの通知を隠すことがあるため、常に貼り付けとして送る
         let bracketed = cfg!(windows) || self.state.lock().unwrap().parser.screen().bracketed_paste();
         let body = if bracketed {
@@ -325,20 +327,18 @@ impl Pane {
             }
         }
         let start = Instant::now();
-        loop {
+        while start.elapsed() < Duration::from_secs(8) {
             std::thread::sleep(Duration::from_millis(40));
             if !self.is_alive() {
                 return Err(SubmitError::Dead);
             }
-            let changed = self.output_seq() != seq && self.screen() != before;
-            if changed && self.quiet_for() > Duration::from_millis(120) {
+            if text::paste_visible(&before, &self.screen(), clean) {
+                // 描画が落ち着く前の Enter は取りこぼされることがある
+                std::thread::sleep(Duration::from_millis(if self.quiet_for().as_millis() < 100 { 150 } else { 40 }));
                 return Ok(());
             }
-            if start.elapsed() > Duration::from_secs(8) {
-                // スピナーなどで静かにならない場合も、画面が変わっていればよしとする
-                return if changed { Ok(()) } else { Err(SubmitError::NotAccepted) };
-            }
         }
+        Err(SubmitError::NotAccepted)
     }
 
     /// 今の画面を描き直すデータと、以後の出力。
