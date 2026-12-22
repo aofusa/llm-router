@@ -1,0 +1,91 @@
+"""画面から変えられる設定。形は app-connector と同じ。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _word(v: str) -> str:
+    if v.startswith("-") or any(c.isspace() or not c.isprintable() for c in v):
+        raise ValueError(f"モデル名に使えない文字があります: {v}")
+    return v
+
+
+def check_word(v: str) -> str:
+    return _word(v)
+
+
+class ProviderChoice(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    enabled: bool = True
+    command: str = ""
+    model: str = ""
+    effort: str = ""
+    extra_models: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator("model", "effort")
+    @classmethod
+    def _names(cls, v: str) -> str:
+        return _word(v)
+
+    @field_validator("extra_models")
+    @classmethod
+    def _models(cls, v: list[str]) -> list[str]:
+        return [_word(x) for x in v]
+
+    @field_validator("command")
+    @classmethod
+    def _command(cls, v: str) -> str:
+        if v.startswith("-") or any(not c.isprintable() for c in v):
+            raise ValueError("CLI の場所が正しくありません")
+        return v
+
+
+class ProxySettings(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    mode: Literal["none", "system", "http", "socks5"] = "none"
+    host: str = ""
+    port: int = Field(default=0, ge=0, le=65535)
+    username: str = ""
+    no_proxy: str = ""
+
+
+class ChatSettings(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    providers: list[ProviderChoice] = Field(default_factory=list)
+    max_resident: int = 3
+    prewarm: bool = False
+    default_cwd: str = ""
+    switch_when_pinned: bool = False
+    idle_timeout_min: int = 10
+    cooldown_min: int = 15
+    permission_mode: Literal["default", "acceptEdits", "plan"] = "default"
+    shell: str = ""
+    proxy: ProxySettings = Field(default_factory=ProxySettings)
+    history_days: int = Field(default=0, ge=0, le=36500)
+    local_llm: bool = True
+    theme: Literal["system", "light", "dark"] = "system"
+    send_with_enter: bool = True
+
+    def checked(self) -> ChatSettings:
+        """画面から来た値を整える。直せないものは断る。"""
+        s = self.model_copy(deep=True)
+        s.max_resident = min(max(s.max_resident, 1), 20)
+        s.idle_timeout_min = min(max(s.idle_timeout_min, 1), 240)
+        s.cooldown_min = min(max(s.cooldown_min, 1), 1440)
+        s.providers = list({p.id: p for p in reversed(s.providers)}.values())[::-1]
+        if s.default_cwd and not Path(s.default_cwd).is_dir():
+            raise ValueError(f"作業フォルダが見つかりません: {s.default_cwd}")
+        if s.shell and (not Path(s.shell).is_absolute() or not Path(s.shell).is_file()):
+            raise ValueError("シェルは実行ファイルの場所を / から指定してください")
+        if s.proxy.mode in ("http", "socks5"):
+            host = s.proxy.host.strip()
+            if not host or not s.proxy.port:
+                raise ValueError("プロキシのホストとポートを入力してください")
+            if any(c.isspace() or c in "/@" for c in host):
+                raise ValueError("プロキシのホスト名が正しくありません")
+        return s
