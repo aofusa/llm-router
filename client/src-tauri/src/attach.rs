@@ -72,8 +72,10 @@ pub fn attach(name: &str) -> Result<()> {
         if n == 0 {
             break;
         }
-        if let Some(i) = b[..n].iter().position(|c| *c == DETACH) {
-            let _ = (&*conn).write_all(&b[..i]);
+        if let Some(i) = detach_at(&b[..n]) {
+            if i > 0 {
+                let _ = (&*conn).write_all(&b[..i]);
+            }
             finish("離れました。CLI は動き続けています");
         }
         if (&*conn).write_all(&b[..n]).is_err() {
@@ -84,9 +86,31 @@ pub fn attach(name: &str) -> Result<()> {
     finish("離れました")
 }
 
+/// 離れるキーの位置。Windows の端末は、相手の ConPTY の求めに応じて、キーを
+/// `ESC [ 仮想キー ; 走査 ; 文字 ; 押下 ; 修飾 ; 回数 _` の形で送ってくることがある。
+fn detach_at(b: &[u8]) -> Option<usize> {
+    if let Some(i) = b.iter().position(|c| *c == DETACH) {
+        return Some(i);
+    }
+    (0..b.len()).filter(|i| b[*i..].starts_with(b"\x1b[")).find(|&i| {
+        let rest = &b[i + 2..];
+        let Some(end) = rest.iter().position(|c| !matches!(c, b'0'..=b'9' | b';')) else { return false };
+        let f: Vec<&[u8]> = rest[..end].split(|c| *c == b';').collect();
+        rest[end] == b'_' && f.len() >= 4 && f[2] == b"29" && f[3] == b"1"
+    })
+}
+
+#[test]
+fn finds_the_detach_key_in_both_forms() {
+    assert_eq!(detach_at(b"ab\x1dc"), Some(2));
+    assert_eq!(detach_at(b"\x1b[69;18;101;1;0;1_\x1b[221;27;29;1;8;1_"), Some(18));
+    assert_eq!(detach_at(b"\x1b[221;27;29;0;8;1_"), None);
+    assert_eq!(detach_at("日本語\x1b[A\x1b[29;1".as_bytes()), None);
+}
+
 fn finish(message: &str) -> ! {
     // 相手の CLI が変えた端末の状態(代替画面・貼り付け・マウス・カーソル)を戻す
-    print!("\x1b[?1049l\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[0m\r\n");
+    print!("\x1b[?9001l\x1b[?1049l\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[0m\r\n");
     let _ = std::io::stdout().flush();
     let _ = terminal::disable_raw_mode();
     eprintln!("[{message}]");
