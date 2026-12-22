@@ -10,6 +10,7 @@ name = "mock-llm-cli"
 path = "src/main.rs"
 
 [dependencies]
+ac-session.workspace = true
 serde_json.workspace = true
 crossterm = "0.29"
 

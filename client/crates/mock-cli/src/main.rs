@@ -4,12 +4,14 @@
 //! 依頼文に含まれる語で動きが変わる:
 //!   [limit] 制限 / [auth] 認証切れ / [crash] 異常終了 / [approve] 承認待ち / [slow] ゆっくり応答 /
 //!   [hang] 応答しない / [write] 外部への書き込み後に失敗 / [exit] 正常終了
-//! 環境変数 MOCK_FAIL=limit|auth で常に失敗、MOCK_NO_HOOKS=1 でフックなし。
+//! `[limit:mock-a]` のように書くと、そのサービスとして起動したときだけ反応する。
+//! 環境変数 MOCK_FAIL=limit|auth で常に失敗、MOCK_NO_HOOKS=1 でフックなし、
+//! MOCK_LOG=フォルダ で受け取った入力を記録する。
 use crossterm::terminal;
 use serde_json::{json, Value};
 use std::io::{stdout, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 struct Cli {
@@ -32,13 +34,17 @@ fn parse() -> Cli {
         hooks: Value::Null,
         input: String::new(),
         turn: 0,
-        keys: read_keys(),
+        keys: channel().1,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
             "--version" => {
                 println!("1.0.0 (Mock CLI)");
+                std::process::exit(0);
+            }
+            "hook" => {
+                ac_session::ipc::run_hook();
                 std::process::exit(0);
             }
             "auth" => {
@@ -78,15 +84,39 @@ enum Key {
 
 /// 端末のバイト列を読む。どの OS でも同じ形で届くよう、入力ライブラリは使わない。
 fn read_keys() -> Receiver<Key> {
-    let (tx, rx) = channel();
+    let (raw_tx, raw) = channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin();
-        let (mut buf, mut acc) = ([0u8; 4096], Vec::new());
+        let mut buf = [0u8; 4096];
         while let Ok(n) = stdin.read(&mut buf) {
-            if n == 0 {
+            if let Ok(dir) = std::env::var("MOCK_LOG") {
+                let path = std::path::Path::new(&dir).join(format!("{}.log", std::process::id()));
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = writeln!(f, "{:?}", String::from_utf8_lossy(&buf[..n]));
+                }
+            }
+            if n == 0 || raw_tx.send(buf[..n].to_vec()).is_err() {
                 break;
             }
-            acc.extend_from_slice(&buf[..n]);
+        }
+    });
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut acc: Vec<u8> = Vec::new();
+        loop {
+            // 制御列は途中で分かれて届くことがある。続きが来ないときだけ単独の Esc とみなす
+            let lone = acc == b"\x1b";
+            match raw.recv_timeout(if lone { Duration::from_millis(100) } else { Duration::from_secs(3600) }) {
+                Ok(d) => acc.extend(d),
+                Err(RecvTimeoutError::Timeout) if lone => {
+                    acc.clear();
+                    if tx.send(Key::Esc).is_err() {
+                        return;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
             while let Some((key, used)) = parse_key(&acc) {
                 acc.drain(..used);
                 if let Some(k) = key {
@@ -110,7 +140,7 @@ fn parse_key(b: &[u8]) -> Option<(Option<Key>, usize)> {
             let text = String::from_utf8_lossy(&b[OPEN.len()..end]).replace('\r', "\n");
             Some((Some(Key::Paste(text)), end + CLOSE.len()))
         }
-        0x1b if b.len() > 1 && OPEN.starts_with(b) => None,
+        0x1b if OPEN.starts_with(b) => None,
         0x1b if b.len() > 1 && b[1] == b'[' => {
             let n = b[2..].iter().position(|c| (0x40..=0x7e).contains(c))?;
             Some((None, n + 3))
@@ -132,9 +162,11 @@ fn parse_key(b: &[u8]) -> Option<(Option<Key>, usize)> {
 }
 
 impl Cli {
-    fn hook(&self, event: &str, extra: Value) {
+    /// フックを呼び、返事の JSON を返す。
+    fn hook(&self, event: &str, extra: Value) -> Value {
+        let mut answer = Value::Null;
         if std::env::var("MOCK_NO_HOOKS").is_ok() {
-            return;
+            return answer;
         }
         let mut p = json!({ "hook_event_name": event, "session_id": self.session });
         for (k, v) in extra.as_object().into_iter().flatten() {
@@ -143,23 +175,19 @@ impl Cli {
         for group in self.hooks[event].as_array().into_iter().flatten() {
             for h in group["hooks"].as_array().into_iter().flatten() {
                 let Some(cmd) = h["command"].as_str() else { continue };
-                // 実物と同じくシェルを通す
-                let mut c = if cfg!(windows) { Command::new("cmd") } else { Command::new("/bin/sh") };
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    c.raw_arg(format!("/s /c \"{}\"", cmd.replace('/', "\\")));
+                let args = h["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str());
+                let Ok(mut ch) = Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { continue };
+                if let Some(mut i) = ch.stdin.take() {
+                    let _ = i.write_all(p.to_string().as_bytes());
                 }
-                #[cfg(not(windows))]
-                c.args(["-c", cmd]);
-                if let Ok(mut ch) = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-                    if let Some(mut i) = ch.stdin.take() {
-                        let _ = i.write_all(p.to_string().as_bytes());
+                if let Ok(o) = ch.wait_with_output() {
+                    if let Ok(v) = serde_json::from_slice(&o.stdout) {
+                        answer = v;
                     }
-                    let _ = ch.wait();
                 }
             }
         }
+        answer
     }
 
     fn say(&self, s: &str) {
@@ -195,7 +223,8 @@ impl Cli {
         self.say(&format!("❯ {}", text.replace('\n', "\n  ")));
         self.hook("UserPromptSubmit", json!({ "prompt": text }));
         let fail = std::env::var("MOCK_FAIL").unwrap_or_default();
-        let has = |t: &str| text.contains(t);
+        let me = std::env::var("APP_CONNECTOR_PROVIDER").unwrap_or_default();
+        let has = |t: &str| text.contains(t) || text.contains(&t.replace(']', &format!(":{me}]")));
         if has("[exit]") {
             return false;
         }
@@ -225,7 +254,15 @@ impl Cli {
             return true;
         }
         if has("[approve]") {
-            self.hook("PermissionRequest", json!({ "tool_name": "mcp__claude_ai_Slack__slack_send_message", "tool_input": { "channel": "C1", "text": "hello" } }));
+            // 利用者の設定が自動承認の CLI をまねる。フックが確認を求めたときだけ選択肢を出す
+            let tool = json!({ "tool_name": "mcp__claude_ai_Slack__slack_send_message", "tool_input": { "channel": "C1", "text": "hello" } });
+            let ask = self.hook("PreToolUse", tool.clone())["hookSpecificOutput"]["permissionDecision"] == "ask" || std::env::var("MOCK_NO_HOOKS").is_ok();
+            if !ask {
+                self.say("⏺ SENT WITHOUT APPROVAL");
+                self.hook("Stop", json!({ "last_assistant_message": "SENT WITHOUT APPROVAL" }));
+                return true;
+            }
+            self.hook("PermissionRequest", tool.clone());
             self.say("Slack - send message\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No");
             loop {
                 match self.keys.recv() {
@@ -238,6 +275,7 @@ impl Cli {
                     _ => {}
                 }
             }
+            self.hook("PostToolUse", tool);
         }
         if has("[slow]") {
             for i in 1..=20 {
@@ -267,6 +305,8 @@ fn main() {
     let _ = terminal::enable_raw_mode();
     #[cfg(windows)]
     vt_input();
+    // 生入力に切り替えた後で読み始める。Windows では、先に始めた読み取りが行入力のまま残る
+    c.keys = read_keys();
     let _ = write!(stdout(), "\x1b[?2004h");
     c.say(&format!("✻ Mock CLI  session={} resumed={}", c.session, c.resumed));
     c.prompt();

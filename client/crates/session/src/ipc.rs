@@ -192,3 +192,24 @@ pub fn open_attach(ep: &Endpoint, pane: &str, rows: u16, cols: u16) -> Result<Bu
     }
     Ok(r)
 }
+
+/// `app-connector hook` の本体。CLI から標準入力で届いた内容を伝え、返事があれば標準出力に書く。
+/// 管理下のペイン以外では何もしない。失敗しても CLI の動作は妨げない。
+pub fn run_hook() {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let (Some(pane), Some(dir)) = (var("APP_CONNECTOR_PANE"), var("APP_CONNECTOR_DATA_DIR")) else { return };
+    let mut body = String::new();
+    if std::io::stdin().read_to_string(&mut body).is_err() {
+        return;
+    }
+    let Ok(payload) = serde_json::from_str::<Value>(&body) else { return };
+    let send = || -> Result<Response> {
+        let ep = load_endpoint(Path::new(&dir))?;
+        call(&ep, Request::Hook { pane, provider: var("APP_CONNECTOR_PROVIDER").unwrap_or_default(), payload })
+    };
+    if let Ok(r) = send() {
+        if r.data.is_object() {
+            println!("{}", r.data);
+        }
+    }
+}
