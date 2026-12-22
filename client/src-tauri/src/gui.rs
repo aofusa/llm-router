@@ -42,11 +42,17 @@ async fn save_text(app: AppHandle, name: String, text: String) -> Result<bool, S
 #[tauri::command]
 fn licenses() -> Value {
     json!({
-        "gemma": include_str!("../../licenses/GEMMA_NOTICE.txt"),
+        "gemma": concat!(include_str!("../../licenses/GEMMA_NOTICE.txt"), "\n\n", include_str!("../../licenses/GEMMA_TERMS.txt")),
         "gemma_terms": "https://gemma.ai/resources/terms",
         "third_party": include_str!("../../licenses/THIRD_PARTY.txt"),
         "bundled": ac_local_llm::is_bundled(),
     })
+}
+
+/// 窓が隠れているとページのタイマーは間引かれるので、診断の待機は本体側で行う。
+#[tauri::command]
+async fn smoke_sleep(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms.min(60_000)))).await;
 }
 
 #[tauri::command]
@@ -115,7 +121,7 @@ pub fn run(smoke: Option<PathBuf>) -> Result<()> {
         .plugin(tauri_plugin_opener::init())
         .manage(engine.clone())
         .manage(Smoke(smoke))
-        .invoke_handler(tauri::generate_handler![rpc, open_url, save_text, licenses, smoke_report])
+        .invoke_handler(tauri::generate_handler![rpc, open_url, save_text, licenses, smoke_report, smoke_sleep])
         .setup(move |app| {
             let _ = handle.set(app.handle().clone());
             let mut w = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -124,16 +130,35 @@ pub fn run(smoke: Option<PathBuf>) -> Result<()> {
                 .min_inner_size(720.0, 480.0)
                 // 状態はすべて自前の DB に置くので、WebView 側には残さない
                 .incognito(true)
+                // macOS は隠れた窓の処理を止める。応答の受け取りが滞らないようにする
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .data_directory(dir.join("webview"))
                 .on_navigation(|u| matches!(u.scheme(), "tauri" | "about") || u.host_str() == Some("tauri.localhost"));
             if is_smoke {
-                w = w.on_page_load(|w, p| {
+                w = w.initialization_script("globalThis.__ERRORS = []; addEventListener('error', (e) => __ERRORS.push(String(e.message ?? e.target?.src)), true); addEventListener('unhandledrejection', (e) => __ERRORS.push(String(e.reason?.stack ?? e.reason)));");
+                let var = |k: &str| std::env::var(k).unwrap_or_default();
+                let conf = json!({ "mock": var("APP_CONNECTOR_SMOKE_MOCK"), "real": !var("APP_CONNECTOR_SMOKE_REAL").is_empty(), "hold": var("APP_CONNECTOR_SMOKE_HOLD").parse::<u64>().unwrap_or(0) });
+                w = w.on_page_load(move |w, p| {
                     if p.event() == tauri::webview::PageLoadEvent::Finished {
-                        let _ = w.eval("import('/smoke.js')");
+                        let _ = w.eval(format!("globalThis.__SMOKE = {conf}; import('/smoke.js').catch((e) => __TAURI__.core.invoke('smoke_report', {{ report: {{ errors: [String(e), String(e.stack)] }} }}))"));
                     }
                 });
             }
             w.build()?;
+            if is_smoke {
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    let limit = std::env::var("APP_CONNECTOR_SMOKE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+                    std::thread::sleep(std::time::Duration::from_secs(limit));
+                    eprintln!("自己診断が時間内に終わりませんでした");
+                    // 途中までの結果と画面の様子を残す
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.eval("__TAURI__.core.invoke('smoke_report', { report: { timeout: true, partial: globalThis.__REPORT, errors: globalThis.__ERRORS, url: location.href, ready: document.readyState, data: { ...document.documentElement.dataset }, hidden: document.hidden, text: document.body?.innerText.slice(0, 1500) } })");
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    app.exit(3);
+                });
+            }
             std::thread::spawn(move || {
                 e.refresh_providers();
                 e.prewarm();

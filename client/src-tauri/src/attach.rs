@@ -36,7 +36,9 @@ pub fn attach(name: &str) -> Result<()> {
     };
     let (cols, rows) = terminal::size().context("端末の中で実行してください")?;
     let conn = Arc::new(open_attach(&ep, &id, rows, cols)?.into_inner());
+    // 直後に相手の画面で塗り替えるので、離れ方は窓の題名にも出す
     eprintln!("[{id} に接続しました。Ctrl+] で離れます]");
+    print!("\x1b]0;{id} - Ctrl+] で離れる\x07");
     terminal::enable_raw_mode()?;
     #[cfg(windows)]
     vt_mode();
