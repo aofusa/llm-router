@@ -9,11 +9,13 @@ import logging
 import os
 import pty
 import re
+import select
 import signal
 import struct
 import subprocess
 import tempfile
 import termios
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,12 +23,60 @@ from pathlib import Path
 import pyte
 
 from llm_router.logging_utils import mask_secrets
+from llm_router.sessions.text import PASTE_CLOSE, PASTE_OPEN, EscapeFilter, strip_terminal_replies
 
 logger = logging.getLogger(__name__)
 
 ANSI_ESCAPE_RE = re.compile(
     r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))"
 )
+
+
+# LLM が実行するコマンドに渡さない、サーバ自身の秘密
+PRIVATE_ENV = ("ROUTER_API_TOKEN", "DATABASE_URL", "SLACK_BOT_TOKEN", "NOTION_API_TOKEN")
+KEY_RE = re.compile(r"[a-z0-9_-]{1,64}")
+_BRACKETED = 2004 << 5
+_COLORS = {"black": 0, "red": 1, "green": 2, "brown": 3, "blue": 4, "magenta": 5, "cyan": 6, "white": 7}
+
+
+def short_socket_path(directory: Path, filename: str) -> Path:
+    """Unix ソケットの長さの上限を超える場所なら、自分専用の短い一時フォルダに置く。"""
+    path = directory / filename
+    if len(str(path).encode("utf-8")) <= 95:
+        return path
+    digest = hashlib.sha256(str(directory).encode("utf-8")).hexdigest()[:8]
+    short = Path(tempfile.gettempdir()) / f"lr-{os.getuid()}-{digest}"
+    short.mkdir(mode=0o700, exist_ok=True)
+    st = short.lstat()
+    if st.st_uid != os.getuid() or short.is_symlink():
+        raise RuntimeError(f"{short} is not owned by this user")
+    short.chmod(0o700)
+    return short / filename
+
+
+def _line_text(line: dict[int, pyte.screens.Char], cols: int) -> str:
+    # 全角文字の右半分は空文字で入っている
+    return "".join(line[x].data for x in range(cols)).rstrip()
+
+
+def _line_ansi(line: dict[int, pyte.screens.Char], cols: int) -> str:
+    out, last = [], ""
+    for x in range(cols):
+        c = line[x]
+        codes = ["0"]
+        codes += [code for on, code in ((c.bold, "1"), (c.italics, "3"), (c.underscore, "4"), (c.reverse, "7")) if on]
+        for color, base in ((c.fg, 30), (c.bg, 40)):
+            name = color.removeprefix("bright")
+            if name in _COLORS:
+                codes.append(str(base + _COLORS[name] + (60 if color != name else 0)))
+            elif re.fullmatch(r"[0-9a-f]{6}", color):
+                codes.append(f"{base + 8};2;" + ";".join(str(int(color[i : i + 2], 16)) for i in (0, 2, 4)))
+        style = ";".join(codes)
+        if style != last:
+            out.append(f"\x1b[{style}m")
+            last = style
+        out.append(c.data)
+    return "".join(out).rstrip() + "\x1b[0m"
 
 
 def strip_ansi(text: str) -> str:
@@ -38,7 +88,7 @@ class _PtyProcess:
     provider: str
     proc: subprocess.Popen[bytes]
     master_fd: int
-    screen: pyte.Screen
+    screen: pyte.HistoryScreen
     stream: pyte.ByteStream
     log_path: Path
     socket_path: Path
@@ -49,6 +99,9 @@ class _PtyProcess:
     socket_server: asyncio.AbstractServer | None = None
     last_output_time: float = 0.0
     closed: bool = False
+    filter: EscapeFilter = field(default_factory=EscapeFilter)
+    typing: bool = False
+    write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class NativePtyBackend:
@@ -72,7 +125,7 @@ class NativePtyBackend:
         self._sessions: dict[str, _PtyProcess] = {}
 
     def _safe_provider_name(self, provider: str) -> str:
-        if not re.fullmatch(r"[a-z0-9_-]{1,32}", provider):
+        if not KEY_RE.fullmatch(provider):
             raise ValueError(f"Invalid provider identifier: {provider!r}")
         return provider
 
@@ -95,7 +148,7 @@ class NativePtyBackend:
         master_fd, slave_fd = pty.openpty()
         self._set_winsize(master_fd, self._default_cols, self._default_rows)
 
-        merged_env = os.environ.copy()
+        merged_env = {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
         merged_env.update(env)
         merged_env.setdefault("TERM", "xterm-256color")
         merged_env.setdefault("COLUMNS", str(self._default_cols))
@@ -126,19 +179,10 @@ class NativePtyBackend:
         flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
         fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
-        screen = pyte.Screen(self._default_cols, self._default_rows)
+        screen = pyte.HistoryScreen(self._default_cols, self._default_rows, history=5000)
         stream = pyte.ByteStream(screen)
         log_path = self._logs_dir / f"{name}.log"
-        socket_path = self._sockets_dir / f"{name}.sock"
-        if len(str(socket_path).encode("utf-8")) > 95:
-            short_hash = hashlib.sha256(str(self._sockets_dir).encode("utf-8")).hexdigest()[:8]
-            short_dir = Path(tempfile.gettempdir()) / f"lr-{short_hash}"
-            short_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                os.chmod(short_dir, 0o700)
-            except OSError:
-                pass
-            socket_path = short_dir / f"{name}.sock"
+        socket_path = short_socket_path(self._sockets_dir, f"{name}.sock")
 
         sess = _PtyProcess(
             provider=name,
@@ -151,6 +195,8 @@ class NativePtyBackend:
             max_buffer_bytes=self._max_buffer_bytes,
             last_output_time=asyncio.get_running_loop().time(),
         )
+        # CLI が端末に投げる問い合わせ(カーソル位置など)に、画面を開いていなくても答える
+        screen.write_process_input = lambda text: self._write_now(sess, text.encode("utf-8"))
         self._sessions[name] = sess
 
         sess.reader_task = asyncio.create_task(self._read_loop(sess), name=f"pty-read-{name}")
@@ -172,7 +218,7 @@ class NativePtyBackend:
             try:
                 # Replay recent ring buffer slice for immediate context on attach
                 if sess.raw_ring:
-                    writer.write(bytes(sess.raw_ring[-8192:]))
+                    writer.write(self._replay(sess))
                     await writer.drain()
 
                 async def pump_out() -> None:
@@ -188,7 +234,7 @@ class NativePtyBackend:
                         data = await reader.read(4096)
                         if not data:
                             break
-                        await self.send_raw(sess.provider, data)
+                        await self.user_input(sess.provider, data)
 
                 out_task = asyncio.create_task(pump_out())
                 in_task = asyncio.create_task(pump_in())
@@ -230,9 +276,9 @@ class NativePtyBackend:
 
             sess.last_output_time = loop.time()
             try:
-                sess.stream.feed(data)
-            except Exception:
-                pass
+                sess.stream.feed(sess.filter.feed(data))
+            except Exception as exc:
+                logger.debug("screen emulation error: %s", exc)
 
             sess.raw_ring.extend(data)
             if len(sess.raw_ring) > sess.max_buffer_bytes:
@@ -266,8 +312,6 @@ class NativePtyBackend:
 
     @staticmethod
     def _read_blocking(fd: int) -> bytes:
-        import select
-
         rlist, _, _ = select.select([fd], [], [], 0.2)
         if not rlist:
             return b""
@@ -332,12 +376,73 @@ class NativePtyBackend:
             payload += b"\r"
         await self.send_raw(provider, payload)
 
+    async def paste(self, provider: str, text: str) -> None:
+        """1 回の貼り付けとして渡す。改行で途中送信されない。Enter は送らない。"""
+        sess = self._sessions.get(self._safe_provider_name(provider))
+        if sess and _BRACKETED in sess.screen.mode:
+            await self.send_raw(provider, PASTE_OPEN + text.encode("utf-8") + PASTE_CLOSE)
+        else:
+            # 貼り付けに対応しない CLI では、改行がそのまま送信になってしまう
+            await self.send_raw(provider, " ".join(text.split("\n")).encode("utf-8"))
+
+    async def user_input(self, provider: str, data: bytes) -> None:
+        """利用者が端末から打った入力。書きかけの間はチャットの送信を待たせる。"""
+        data = strip_terminal_replies(data)
+        if not data:
+            return
+        sess = self._sessions.get(self._safe_provider_name(provider))
+        if sess:
+            if data[-1:] in (b"\r", b"\n", b"\x03", b"\x15") or data == b"\x1b":
+                sess.typing = False
+            elif not data.startswith(b"\x1b[") or data.startswith(PASTE_OPEN):
+                sess.typing = True
+        await self.send_raw(provider, data)
+
+    def is_user_typing(self, provider: str) -> bool:
+        sess = self._sessions.get(self._safe_provider_name(provider))
+        return bool(sess and sess.typing)
+
+    def _write_now(self, sess: _PtyProcess, data: bytes) -> None:
+        try:
+            os.write(sess.master_fd, data)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _write_all(sess: _PtyProcess, data: bytes) -> None:
+        view = memoryview(data)
+        while view and not sess.closed:
+            if not select.select([], [sess.master_fd], [], 5.0)[1]:
+                raise TimeoutError("CLI is not reading its input")
+            try:
+                view = view[os.write(sess.master_fd, view[:1024]) :]
+            except BlockingIOError:
+                time.sleep(0.01)
+
     async def send_raw(self, provider: str, data: bytes) -> None:
         name = self._safe_provider_name(provider)
         sess = self._sessions.get(name)
         if not sess or sess.closed or sess.proc.poll() is not None:
             raise RuntimeError(f"Session for provider '{name}' is not running")
-        await asyncio.to_thread(os.write, sess.master_fd, data)
+        async with sess.write_lock:
+            await asyncio.to_thread(self._write_all, sess, data)
+
+    async def transcript(self, provider: str) -> str:
+        """流れて消えた行も含む全文。"""
+        sess = self._sessions.get(self._safe_provider_name(provider))
+        if not sess:
+            return ""
+        scr = sess.screen
+        rows = [*scr.history.top, *(scr.buffer[y] for y in range(scr.lines))]
+        return "\n".join(_line_text(x, scr.columns) for x in rows).rstrip()
+
+    def _replay(self, sess: _PtyProcess) -> bytes:
+        """今の画面を描き直すデータ。"""
+        scr = sess.screen
+        rows = [*scr.history.top, *(scr.buffer[y] for y in range(scr.lines))]
+        modes = "\x1b[?2004h" if _BRACKETED in scr.mode else ""
+        body = "\r\n".join(_line_ansi(x, scr.columns) for x in rows)
+        return f"\x1b[H\x1b[2J\x1b[3J{body}\x1b[{scr.cursor.y + 1};{scr.cursor.x + 1}H{modes}".encode()
 
     async def read_screen(self, provider: str) -> str:
         name = self._safe_provider_name(provider)
@@ -383,7 +488,7 @@ class NativePtyBackend:
         sess.subscribers.add(q)
         try:
             if sess.raw_ring:
-                yield bytes(sess.raw_ring[-8192:])
+                yield self._replay(sess)
             while not sess.closed:
                 chunk = await q.get()
                 if not chunk:

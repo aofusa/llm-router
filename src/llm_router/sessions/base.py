@@ -7,6 +7,8 @@ from typing import Protocol
 
 
 class SessionBackend(Protocol):
+    """`provider` is the pane key: a provider name, or a name derived from it for one conversation."""
+
     async def start(
         self,
         provider: str,
@@ -26,7 +28,23 @@ class SessionBackend(Protocol):
         ...
 
     async def send_input(self, provider: str, text: str, submit: bool = True) -> None:
-        """Send text input to the provider session."""
+        """Send text input to the session."""
+        ...
+
+    async def paste(self, provider: str, text: str) -> None:
+        """Paste text as one block without submitting it (newlines are preserved)."""
+        ...
+
+    async def user_input(self, provider: str, data: bytes) -> None:
+        """Send bytes typed by a person, tracking whether their input is still unsent."""
+        ...
+
+    def is_user_typing(self, provider: str) -> bool:
+        """Return True while a person has typed something they have not submitted."""
+        ...
+
+    async def transcript(self, provider: str) -> str:
+        """Return the plain text of the scrollback and the current screen."""
         ...
 
     async def send_raw(self, provider: str, data: bytes) -> None:

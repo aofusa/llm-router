@@ -11,7 +11,8 @@ import subprocess
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-from llm_router.sessions.pty_backend import strip_ansi
+from llm_router.sessions.pty_backend import KEY_RE, PRIVATE_ENV, strip_ansi
+from llm_router.sessions.text import strip_terminal_replies
 
 logger = logging.getLogger(__name__)
 
@@ -34,17 +35,18 @@ class TmuxBackend:
         self._started: set[str] = set()
 
     def _safe_provider_name(self, provider: str) -> str:
-        if not re.fullmatch(r"[a-z0-9_-]{1,32}", provider):
+        if not KEY_RE.fullmatch(provider):
             raise ValueError(f"Invalid provider identifier: {provider!r}")
         return provider
 
-    async def _run_tmux(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    async def _run_tmux(self, *args: str, check: bool = True, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         assert self._tmux_bin is not None
         proc = await asyncio.to_thread(
             subprocess.run,
             [self._tmux_bin, *args],
             capture_output=True,
             text=True,
+            input=stdin,
             check=False,
         )
         if check and proc.returncode != 0:
@@ -80,7 +82,9 @@ class TmuxBackend:
 
         # Build safe env prefix + command using shlex.quote
         env_args = [f"{k}={shlex.quote(v)}" for k, v in env.items() if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]
-        cmd_str = " ".join(["env", *env_args, *[shlex.quote(c) for c in command]])
+        unset = [x for k in PRIVATE_ENV for x in ("-u", k)]
+        # exec で置き換え、CLI が終わればウィンドウも閉じる(依頼文がシェルに届かない)
+        cmd_str = " ".join(["exec", "env", *unset, *env_args, *[shlex.quote(c) for c in command]])
 
         if not await self._session_exists():
             await self._run_tmux(
@@ -117,8 +121,33 @@ class TmuxBackend:
         if submit:
             await self._run_tmux("send-keys", "-t", target, "Enter")
 
+    async def paste(self, provider: str, text: str) -> None:
+        """tmux のバッファ経由で貼り付ける。貼り付けに対応した CLI には 1 回の貼り付けとして届く。"""
+        name = self._safe_provider_name(provider)
+        buffer = f"lr-{name}"
+        await self._run_tmux("load-buffer", "-b", buffer, "-", stdin=text)
+        await self._run_tmux("paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", f"{self._session_name}:{name}")
+
+    async def user_input(self, provider: str, data: bytes) -> None:
+        await self.send_raw(provider, strip_terminal_replies(data))
+
+    def is_user_typing(self, provider: str) -> bool:
+        return False  # tmux attach での入力は知りようがない
+
+    async def transcript(self, provider: str) -> str:
+        name = self._safe_provider_name(provider)
+        res = await self._run_tmux("capture-pane", "-p", "-S", "-5000", "-t", f"{self._session_name}:{name}", check=False)
+        return res.stdout.rstrip()
+
     async def send_raw(self, provider: str, data: bytes) -> None:
+        if not data:
+            return
         text = data.decode("utf-8", errors="replace")
+        if any(b < 0x20 or b == 0x7F for b in data) and text not in ("\r", "\n"):
+            # 矢印や Esc などは、解釈されないよう 1 バイトずつ渡す
+            name = self._safe_provider_name(provider)
+            await self._run_tmux("send-keys", "-t", f"{self._session_name}:{name}", "-H", *(f"{b:02x}" for b in data))
+            return
         if text == "\r" or text == "\n":
             await self.send_input(provider, "", submit=True)
         else:
@@ -143,9 +172,10 @@ class TmuxBackend:
         name = self._safe_provider_name(provider)
         last = ""
         while await self._window_exists(name):
-            cur = await self.read_screen(name)
+            res = await self._run_tmux("capture-pane", "-e", "-p", "-t", f"{self._session_name}:{name}", check=False)
+            cur = res.stdout.rstrip()
             if cur != last:
-                yield (cur + "\r\n").encode("utf-8")
+                yield ("\x1b[H\x1b[2J" + cur.replace("\n", "\r\n")).encode("utf-8")
                 last = cur
             await asyncio.sleep(0.5)
 
