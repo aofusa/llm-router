@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+# Linux(x86_64 / glibc)向けのビルド。画面は OS の WebKitGTK 4.1 を使うため、実行側にも必要。
+#   docker/build-cross.sh linux
+# 状態: ビルドは未検証。Linux は配布の対象外で、画面と資格情報ストアは確かめていない。
+FROM rust:1-bookworm AS builder
+WORKDIR /app
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends \
+        cmake ninja-build clang libclang-dev pkg-config \
+        libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY . /app
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/app/target \
+    cargo build --release --locked -p app-connector --features bundled-model \
+    && cp target/release/app-connector /app-connector
+
+FROM scratch AS artifact
+COPY --from=builder /app-connector /app-connector
+ENTRYPOINT ["/app-connector"]

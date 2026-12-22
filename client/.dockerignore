@@ -1,0 +1,10 @@
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!src-tauri
+!ui
+!licenses
+!contracts
+!models/functiongemma-270m-it-q8_0.gguf
+src-tauri/gen

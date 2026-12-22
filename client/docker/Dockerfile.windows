@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+# Windows(x86_64 / MSVC ABI)向けのクロスビルド。最終段は exe だけを持つ。
+#   docker/build-cross.sh windows
+# 状態: ビルドは未検証。日常のビルドは packaging/build-windows.ps1 を使う。
+FROM messense/cargo-xwin:latest@sha256:9856b895265d4966f212228ba64802cf89337e2a2a537aa2533c1b8784cbc81b AS builder
+WORKDIR /app
+# llama.cpp(cmake)、bindgen(libclang)、exe のアイコンとマニフェスト(llvm-rc)に使う
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends cmake ninja-build clang libclang-dev llvm \
+    && rm -rf /var/lib/apt/lists/*
+RUN command -v llvm-rc >/dev/null 2>&1 \
+    || ln -s "$(ls -1 /usr/bin/llvm-rc-* /usr/lib/llvm-*/bin/llvm-rc 2>/dev/null | sort -V | tail -n 1)" /usr/local/bin/llvm-rc
+ENV XWIN_CACHE_DIR=/xwin-cache \
+    CMAKE_GENERATOR=Ninja \
+    LLAMA_STATIC_CRT=1 \
+    CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
+COPY . /app
+# 依存とSDKは、ソースを変えても取り直さないようキャッシュに置く
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/app/target --mount=type=cache,target=/xwin-cache \
+    cargo xwin build --release --locked -p app-connector --features bundled-model --target x86_64-pc-windows-msvc \
+    && cp target/x86_64-pc-windows-msvc/release/app-connector.exe /app-connector.exe
+
+FROM scratch AS artifact
+COPY --from=builder /app-connector.exe /app-connector.exe
+ENTRYPOINT ["/app-connector.exe"]

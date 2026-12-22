@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+# macOS 向けのクロスビルド。できるのは実行ファイルだけで、.app / .dmg 化と署名は Mac で行う。
+#   docker/build-cross.sh macos aarch64|x86_64
+# 状態: ビルドは未検証。日常のビルドは packaging/build-macos.sh を使う。
+# 同梱の SDK は 11.3 で、画面(WebKit)の新しい API を使う crate が通らないことがある。
+# そのときは利用者が Xcode から取り出した SDK を SDKROOT に渡す(Apple の規約上、イメージには含めない)。
+FROM messense/cargo-zigbuild:latest@sha256:eb5578cfc06e070a09deb7b5852474bd128a4e561f9f123261b5ed2405e478b1 AS builder
+ARG RUST_TARGET=aarch64-apple-darwin
+WORKDIR /app
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends cmake ninja-build clang libclang-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN printf '#!/bin/sh\necho "${SDKROOT:-/opt/MacOSX11.3.sdk}"\n' > /usr/local/bin/xcrun && chmod +x /usr/local/bin/xcrun
+ENV SDKROOT=/opt/MacOSX11.3.sdk \
+    CMAKE_GENERATOR=Ninja \
+    CMAKE_SYSTEM_NAME=Darwin \
+    MACOSX_DEPLOYMENT_TARGET=12.0
+COPY . /app
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/app/target \
+    rustup target add "${RUST_TARGET}" \
+    && cargo zigbuild --release --locked -p app-connector --features bundled-model --target "${RUST_TARGET}" \
+    && cp "target/${RUST_TARGET}/release/app-connector" /app-connector
+
+FROM scratch AS artifact
+COPY --from=builder /app-connector /app-connector
+ENTRYPOINT ["/app-connector"]
