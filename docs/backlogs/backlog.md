@@ -29,7 +29,7 @@
 | FEAT-011 | Slack 連携アダプタ (メンション・チャンネル・スレッド継続応答) | P2 | DONE | FEAT-010 | [FEAT-011_slack-adapter.md](features/FEAT-011_slack-adapter.md) |
 | FEAT-012 | Notion 連携アダプタ (調査結果・入出力の構造化自動書き出し) | P2 | DONE | FEAT-010 | [FEAT-012_notion-adapter.md](features/FEAT-012_notion-adapter.md) |
 | FEAT-013 | アカウント管理と SQLite / 外部 DB | P0 | TODO | FEAT-007 | [FEAT-013_accounts-sqlite.md](features/FEAT-013_accounts-sqlite.md) |
-| FEAT-014 | 構造化接続と会話ごとのセッション | P0 | TODO | FEAT-013 | [FEAT-014_structured-sessions.md](features/FEAT-014_structured-sessions.md) |
+| FEAT-014 | 会話ごとの常駐セッションと tty 入出力の改善 | P0 | TODO | FEAT-013 | [FEAT-014_resident-tty-sessions.md](features/FEAT-014_resident-tty-sessions.md) |
 | FEAT-015 | チャット・設定画面と履歴 | P0 | TODO | FEAT-013, FEAT-014 | [FEAT-015_chat-ui.md](features/FEAT-015_chat-ui.md) |
 | FEAT-016 | 利用者ごとの外部連携 | P1 | TODO | FEAT-013, FEAT-015 | [FEAT-016_user-connectors.md](features/FEAT-016_user-connectors.md) |
 
