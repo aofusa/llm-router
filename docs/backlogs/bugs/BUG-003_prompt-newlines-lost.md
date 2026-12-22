@@ -1,6 +1,6 @@
 # BUG-003 プロンプトの改行が失われる
 
-- ステータス: TODO
+- ステータス: DONE
 - 重大度: 中
 
 ## 内容
@@ -10,7 +10,10 @@ PTY へ送る前に全行を空白でつないでおり、コードや箇条書�
 `router/orchestrator.py` の `single_line_prompt`
 
 ## 確認状況
-コードを読んで見つけた。実行による再現は未実施で、修正の前に再現テストを書く。
+`tests/integration/test_session_bugs.py` で、修正前に失敗することを確かめてから直した(2026-12-22)。
+
+## 修正
+貼り付け(bracketed paste)で送り、Enter を別に送る(`sessions/text.py`)。tmux は `load-buffer` と `paste-buffer -p` を使う。
 
 ## 受け入れ基準
-- [ ] 再現テストが修正前に失敗し、修正後に成功する
+- [x] 再現テストが修正前に失敗し、修正後に成功する

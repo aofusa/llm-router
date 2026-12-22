@@ -63,7 +63,8 @@ ROUTER_LLM_MODEL=gemma4:e2b python3.12 -m llm_router.main --model-path /path/to/
 
 ## 利用方法 (Web / REST API / MCP)
 
-- **Webダッシュボード**: `http://127.0.0.1:8080/` を開き、`ROUTER_API_TOKEN` でログインします。プロバイダの優先度変更、有効/無効切替、プロンプト送信、各モデルのライブセッション閲覧・手動ログイン操作が可能です。
+- **チャット画面**: `http://127.0.0.1:8080/` を開き、`ROUTER_API_TOKEN` でログインします。会話の履歴と検索、画像・ファイルの添付、モデルと思考の深さの選択、書き込みの承認、CLI の端末、設定(優先度・プロキシ・MCP・Slack / Notion の連携)が使えます。デスクトップ版 `app-connector` と同じ画面です。
+- **管理ダッシュボード**: 従来の画面は `/dashboard` にあります。
 - **REST API (`curl`)**:
   ```bash
   curl -X POST http://127.0.0.1:8080/api/v1/tasks \
@@ -74,6 +75,33 @@ ROUTER_LLM_MODEL=gemma4:e2b python3.12 -m llm_router.main --model-path /path/to/
 - **MCPサーバ (Streamable HTTP)**:
   - エンドポイント: `http://127.0.0.1:8080/mcp/` (`Authorization: Bearer $ROUTER_API_TOKEN`)
   - 提供ツール: `route_prompt`, `list_providers`, `update_provider_config`, `get_handoff_context`, `post_shared_message`
+
+---
+
+## LLM CLI とのやり取り
+
+- CLI は対話画面のまま常駐させ、端末(PTY / tmux)から貼り付けと Enter で入力します。`claude -p` などの単発実行は使いません。
+- 会話ごとに別の CLI を動かすため、文脈は混ざりません。常駐させる会話は `ROUTER_MAX_RESIDENT`(既定 3)までで、超えた分は終了し、次に使うときに再開します。
+- ログインは、設定画面の「ログイン」で開く端末から公式 CLI を操作して行います。llm-router は認証情報を読みません。
+- REST API / MCP からの依頼は従来どおりで、書き込みの可否は CLI 自身の設定に従います。画面での承認を必ず求めるのはチャット画面からの依頼だけです。
+- Grok のフックは、アカウント機能を使わない場合は入れません(`~/.grok` を変更しないため)。画面の読み取りで完了や制限を判定します。
+
+## アカウント機能(オプション、既定は無効)
+
+既定ではアカウントはなく、`ROUTER_API_TOKEN` を知る人が 1 組の会話と設定を共有します。複数人で使う場合だけ有効にします。
+
+```bash
+.venv/bin/python -m pip install --only-binary=:all: "argon2-cffi>=23.1.0,<26"   # 別に bubblewrap(bwrap)が必要
+ROUTER_ACCOUNTS_ENABLED=true .venv/bin/python -m llm_router.main
+```
+
+- 最初に開いた画面で `ROUTER_API_TOKEN` を入力し、管理者を作ります。それまでの会話は管理者に引き継がれます。利用者は「設定 > アカウント」で加えます。
+- 会話・設定・CLI のログインは利用者ごとに分かれます。CLI は各自の契約でログインしてください。
+- CLI は bubblewrap の中で動き、ほかの利用者のファイルやサーバの環境変数は見えません。bubblewrap が使えない環境では起動しません。`ROUTER_ACCOUNTS_ISOLATION=none` で外せますが、LLM に実行させたコマンドから他人の認証情報を読めるようになります。
+- 一般の利用者は自由なシェルを開けません。ただし、CLI の中でのコマンド実行(Claude の `!` など)は、その利用者の隔離された環境の中でできます。
+- CLI が複数のファイルからなる場合(Node.js 版など)は、その場所を `ROUTER_ACCOUNTS_SANDBOX_RO` に指定します。
+- Ubuntu 24.04 以降や Docker の既定の設定では、非特権の名前空間が禁止されていて bubblewrap が動かないことがあります。OS 側の許可が必要です。Docker では `--build-arg INSTALL_ACCOUNTS=true` で必要なものが入ります(このイメージのビルドは未検証)。
+- 無効に戻してもデータは消えません。利用者別の会話は表示されなくなります。
 
 ---
 
@@ -89,7 +117,7 @@ docker exec -it llm-router /bin/bash
 
 ```bash
 docker exec -it llm-router python3.12 /app/scripts/attach.py claude --state-dir /var/lib/llm-router
-# 対象プロバイダ: claude / grok / gemini
+# 名前を省くと、動いているペインの一覧を表示(会話ごとのペインは claude-1a2b3c4d のような名前)
 # デタッチ方法: Ctrl+] を押下（背後のCLIセッションは終了しません）
 ```
 
@@ -123,6 +151,7 @@ USER router
 - [要件定義書](docs/design/requirements.md)
 - [システム設計書](docs/design/architecture.md)
 - [技術選定・比較評価マトリクス](docs/design/tech-selection.md)
+- [サーバ版の設計（チャット・連携・アカウント機能）](docs/design/server-edition.md)
 - [開発バックログ](docs/backlogs/backlog.md)
 - [プロジェクト運用ガイド (AGENTS.md)](AGENTS.md)
 

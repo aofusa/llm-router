@@ -92,5 +92,6 @@ llm-router/
 
 - [要件定義書](docs/design/requirements.md)
 - [システム設計書](docs/design/architecture.md)
+- [サーバ版の設計](docs/design/server-edition.md)（チャット画面・連携・アカウント機能。画面は `app-connector` の `ui/` が元で、`scripts/sync-ui.sh` で写す）
 - [技術選定・比較評価マトリクス](docs/design/tech-selection.md)
 - [開発バックログ](docs/backlogs/backlog.md)
