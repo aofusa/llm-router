@@ -31,3 +31,4 @@ node_modules/
 .vscode/
 /.work/
 /tools/
+/src-tauri/gen/
