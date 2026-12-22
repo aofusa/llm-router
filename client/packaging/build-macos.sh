@@ -10,6 +10,11 @@ cd "$(dirname "$0")/.."
 arch="${1:?aarch64 か x86_64 を指定してください}"
 target="$arch-apple-darwin"
 export MACOSX_DEPLOYMENT_TARGET=12.0
+# llama.cpp の OS 版の判定(@available)が使う関数。Rust のリンクでは自動で入らない
+rt="$(dirname "$(xcrun clang -print-libgcc-file-name)")/libclang_rt.osx.a"
+[ -f "$rt" ] || { echo "libclang_rt.osx.a が見つかりません" >&2; exit 1; }
+flags="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+export "$flags=-C link-arg=$rt"
 scripts/fetch-model.sh
 cargo build --release --locked -p app-connector --features bundled-model --target "$target"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
