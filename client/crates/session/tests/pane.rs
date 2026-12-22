@@ -99,6 +99,16 @@ fn login_shell_refuses_prompts_and_user_typing_blocks_chat() {
     wait(&p, "応答", |s| s.contains("echo #2"));
 }
 
+#[cfg(windows)]
+#[test]
+fn login_shell_does_not_save_powershell_history() {
+    let m = Manager::default();
+    let sh = m.start(spec("history", vec![], PaneKind::Login)).unwrap();
+    wait(&sh, "プロンプト", |s| s.contains('>'));
+    sh.write_raw(b"'style=' + (Get-PSReadLineOption).HistorySaveStyle\r").unwrap();
+    wait(&sh, "設定", |s| s.contains("style=SaveNothing"));
+}
+
 struct H(Manager);
 impl ipc::Handler for H {
     fn handle(&self, r: ipc::Request) -> ipc::Response {
