@@ -22,3 +22,5 @@ ROUTER_ACCOUNTS_ENABLED=true のときだけ有効にする。利用者と役割
 確認環境: 開発端末(Ubuntu、Python 3.12)。LLM CLI は模擬のもの(`tests/support/mock_cli.py`)で、実物の応答では未確認。
 
 `tests/integration/test_accounts.py`。bubblewrap による隔離は、この端末では OS の制限で動かないため、使い捨ての Docker コンテナ(python:3.12-slim、SYS_ADMIN 付き)の中で `TEST_ACCOUNTS_ISOLATION=bwrap` として全件合格。非特権ユーザーでの bubblewrap、Amazon Linux 2023 での動作、実物の CLI は未確認。
+
+その後、bubblewrap による隔離は [FEAT-018](FEAT-018_unprivileged-isolation.md) で置き換えた。

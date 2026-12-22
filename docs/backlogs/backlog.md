@@ -33,6 +33,7 @@
 | FEAT-015 | チャット・設定画面と履歴 | P0 | DONE | FEAT-013, FEAT-014 | [FEAT-015_chat-ui.md](features/FEAT-015_chat-ui.md) |
 | FEAT-016 | 外部アプリ連携の管理 | P1 | REVIEW | FEAT-014, FEAT-015 | [FEAT-016_connectors.md](features/FEAT-016_connectors.md) |
 | FEAT-017 | アカウント機能(オプション) | P2 | DONE | FEAT-013, FEAT-014, FEAT-015, FEAT-016 | [FEAT-017_optional-accounts.md](features/FEAT-017_optional-accounts.md) |
+| FEAT-018 | ユーザー権限だけで動く隔離 | P1 | DONE | FEAT-017 | [FEAT-018_unprivileged-isolation.md](features/FEAT-018_unprivileged-isolation.md) |
 
 ---
 
