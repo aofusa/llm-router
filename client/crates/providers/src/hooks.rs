@@ -18,7 +18,9 @@ pub enum HookEvent {
     Other,
 }
 
-const EVENTS: [&str; 9] = [
+/// 知らない名前があると、CLI が起動時に警告の選択画面で止まる。どの版にもあるものだけを使う。
+/// `Interrupt` は 2.1.322 になかったので入れず、中断は画面で判定する。
+const EVENTS: [&str; 8] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
@@ -26,7 +28,6 @@ const EVENTS: [&str; 9] = [
     "PermissionRequest",
     "Stop",
     "StopFailure",
-    "Interrupt",
     "SessionEnd",
 ];
 
