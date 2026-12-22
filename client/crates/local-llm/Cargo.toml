@@ -4,3 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+# 配布用。models/ の GGUF を実行ファイルに埋め込む
+bundled-model = []
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+llama-cpp-2 = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+ac-providers.workspace = true
