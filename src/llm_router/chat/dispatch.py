@@ -702,10 +702,10 @@ class Dispatcher:
             run.sending = True
             # 止められても、送り始めたことが残るようにする
             audit(cid, provider, "external_write", services.describe(q.command, args))
-        else:
-            audit(cid, provider, "service_read", services.describe(q.command, args))
         try:
             data = await ask(preview=False)
+            if not writes:
+                audit(cid, provider, "service_read", services.describe(q.command, args))
             self._at("done", f"{q.id}.stdout.txt").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             d, note = Done("done", 0), "成功"
         except services.Unknown as exc:
