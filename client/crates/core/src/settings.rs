@@ -39,6 +39,30 @@ pub struct ProxySettings {
     pub no_proxy: String,
 }
 
+/// ファイル経由のコマンド実行(FEAT-040)。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CommandSettings {
+    /// オフの間は何も動かさず、CLI の起動方法も変えない。
+    pub enabled: bool,
+    /// 実行の前に、そのつど確認する。
+    pub approve: bool,
+    /// 実行場所に選べる範囲。空なら作業フォルダの中だけ。
+    pub root: String,
+    pub max_parallel: usize,
+    /// 時間のかかった依頼が終わったら、会話に知らせる。
+    pub notify: bool,
+    pub notify_after_sec: u64,
+    /// 作業を任せるサービス。空なら依頼元と別のものを選ぶ。
+    pub task_provider: String,
+}
+
+impl Default for CommandSettings {
+    fn default() -> Self {
+        CommandSettings { enabled: false, approve: false, root: String::new(), max_parallel: 4, notify: true, notify_after_sec: 15, task_provider: String::new() }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -63,6 +87,7 @@ pub struct Settings {
     pub local_llm: bool,
     pub theme: String,
     pub send_with_enter: bool,
+    pub commands: CommandSettings,
 }
 
 impl Default for Settings {
@@ -83,6 +108,7 @@ impl Default for Settings {
             local_llm: true,
             theme: "system".into(),
             send_with_enter: true,
+            commands: CommandSettings::default(),
         }
     }
 }
@@ -115,7 +141,13 @@ impl Settings {
                 return Err("CLI の場所が正しくありません".into());
             }
         }
-        for dir in [&self.default_cwd] {
+        self.commands.max_parallel = self.commands.max_parallel.clamp(1, 16);
+        self.commands.notify_after_sec = self.commands.notify_after_sec.min(3600);
+        let t = &self.commands.task_provider;
+        if !t.is_empty() && ac_providers::Adapter::new(t).is_none() {
+            return Err(format!("知らないサービスです: {t}"));
+        }
+        for dir in [&self.default_cwd, &self.commands.root] {
             if !dir.is_empty() && !std::path::Path::new(dir).is_dir() {
                 return Err(format!("作業フォルダが見つかりません: {dir}"));
             }

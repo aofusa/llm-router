@@ -57,6 +57,7 @@ async def call(e: Engine, name: str, a: dict[str, Any]) -> Any:
                 "version": __version__, "settings": e.settings.model_dump(mode="json"), "providers": e.statuses(), "catalog": e.catalog(),
                 "conversations": st.conversations(), "connectors": e.connector_view(), "running": list(e.turns), "approvals": e.approvals(),
                 "workspace": str(e.place.workspace), "proxy_password_set": bool(e.proxy_password()), "free_shell": e.trusted,
+                "commands": e.dispatcher.status(),
             }
         case "conversations.list":
             return st.conversations()

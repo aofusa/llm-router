@@ -3,7 +3,7 @@ import { $, el, time } from './dom.js';
 import * as terminal from './terminal.js';
 import { S, stateText, login, load, openConversation } from './app.js';
 
-const TABS = { services: 'サービス', connectors: '連携', mcp: 'MCP', proxy: 'プロキシ', chat: '会話と承認', look: '表示と履歴', audit: '操作の記録', account: 'アカウント', about: 'このアプリ' };
+const TABS = { services: 'サービス', connectors: '連携', mcp: 'MCP', proxy: 'プロキシ', chat: '会話と承認', commands: 'コマンド実行', look: '表示と履歴', audit: '操作の記録', account: 'アカウント', about: 'このアプリ' };
 let tab = 'services', draft, note = '';
 
 // 自由なシェルと任意の場所を使えるか(Web 版の一般の利用者だけ使えない)
@@ -117,6 +117,19 @@ const views = {
       row('曖昧なエラーを FunctionGemma で判定', check(draft.local_llm, (v) => save({ local_llm: v })), desktop ? 'この端末の中だけで動きます。回答は作りません。' : 'サーバの中だけで動きます。回答は作りません。'),
       !free() ? null : row('シェル', text(draft.shell, (v) => save({ shell: v }), { placeholder: '自動' }))];
   },
+  commands() {
+    const c = draft.commands, set = (change) => save({ commands: { ...c, ...change } }), st = S.info.commands ?? {};
+    const others = Object.fromEntries(draft.providers.filter((p) => p.enabled).map((p) => [p.id, title(p.id)]));
+    return [el('h2', {}, 'ファイル経由のコマンド実行'), el('p', { class: 'dim' }, 'コマンドを直接実行できない CLI のための仕組みです。作業フォルダの .handoff に置かれた依頼を、このアプリが代わりに実行します。オフの間は何も動きません。'),
+      row('使う', check(c.enabled, (enabled) => set({ enabled })), '組織の決まりで CLI のコマンド実行が止められている場合は、管理者の許可を得てから使ってください。オフにすると、実行中のコマンドとジョブを止めます。'),
+      !c.enabled ? null : [st.error ? el('p', { class: 'state failed' }, st.error) : el('p', { class: 'dim' }, `受け付けるフォルダ: ${st.folder}`),
+        row('実行の前に確認する', check(c.approve, (approve) => set({ approve })), 'オフのときは、依頼されたコマンドを確認なしで実行します。任せた作業も確認なしで進みます。'),
+        row('実行できる場所', text(c.root, (root) => set({ root }), { placeholder: st.folder }), '実行を始める場所の範囲です。コマンドの中から外のファイルに触れることは防げません。'),
+        row('同時に実行する数', number(c.max_parallel, (max_parallel) => set({ max_parallel }))),
+        row('終わったら会話に知らせる', check(c.notify, (notify) => set({ notify }))),
+        row('知らせるまでの秒数', number(c.notify_after_sec, (notify_after_sec) => set({ notify_after_sec })), 'これより長くかかった依頼だけ知らせます。'),
+        row('作業を任せるサービス', choice(c.task_provider, { '': '依頼元と別のサービス', ...others }, (task_provider) => set({ task_provider })))]];
+  },
   look() {
     return [el('h2', {}, '表示'), row('外観', choice(draft.theme, { system: 'OS に合わせる', light: '明るい', dark: '暗い' }, (v) => save({ theme: v }))),
       row('Enter で送信', check(draft.send_with_enter, (v) => save({ send_with_enter: v })), 'オフのときは Ctrl+Enter(Mac は ⌘+Enter)で送信します。'),
@@ -124,7 +137,7 @@ const views = {
   },
   audit() {
     const body = el('tbody');
-    rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更', cli: 'コマンドからの操作' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
+    rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更', cli: 'コマンドからの操作', command: 'コマンドの実行' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
     return [el('h2', {}, '操作の記録'), el('p', { class: 'dim' }, '外部サービスへの書き込みと承認の記録です。新しい順に 200 件まで表示します。'), el('table', { class: 'plain' }, body)];
   },
   account() {
@@ -157,7 +170,7 @@ const views = {
 
 function draw() {
   if (root.hidden) return;
-  const tabs = Object.entries(TABS).filter(([k]) => k !== 'account' || !desktop).map(([k, l]) => el('button', { class: 'quiet', role: 'tab', 'aria-selected': k === tab, onclick: () => { tab = k; note = ''; draft = structuredClone(S.settings); draw(); } }, l));
+  const tabs = Object.entries(TABS).filter(([k]) => (k !== 'account' || !desktop) && (k !== 'commands' || S.info.commands)).map(([k, l]) => el('button', { class: 'quiet', role: 'tab', 'aria-selected': k === tab, onclick: () => { tab = k; note = ''; draft = structuredClone(S.settings); draw(); } }, l));
   root.replaceChildren(el('div', { class: 'wrap' }, el('div', { class: 'top' }, el('h1', { class: 'grow' }, '設定'), el('button', { onclick: close }, '会話に戻る')), el('nav', { role: 'tablist' }, tabs),
     el('p', { role: 'status', class: 'dim', style: 'min-height:26px' }, note), ...views[tab]().flat().filter(Boolean)));
 }
@@ -169,5 +182,10 @@ function close() {
 }
 
 onEvent((e) => {
+  if (e.type === 'commands') {
+    S.info.commands = e.status;
+    if (tab === 'commands') setTimeout(draw);
+    return;
+  }
   if (['providers', 'connectors'].includes(e.type) && ['services', 'connectors', 'mcp'].includes(tab) && !root.contains(document.activeElement?.closest('input, select'))) setTimeout(draw);
 });

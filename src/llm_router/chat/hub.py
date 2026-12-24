@@ -16,6 +16,7 @@ class Hub:
         self.engines: dict[str, Engine] = {}
         self._lock = asyncio.Lock()
         orch.panes.on_terminal = self._terminal
+        orch.panes.on_request_file = lambda r, ev: r.owner in self.engines and self.engines[r.owner].dispatcher.on_hook(r, ev)
         orch.panes.on_change = lambda owner: self.engines[owner].emit("panes") if owner in self.engines else None
 
     def _terminal(self, r: Resident, ev: HookEvent) -> None:

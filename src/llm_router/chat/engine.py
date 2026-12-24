@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from llm_router.chat import connectors, handoff
+from llm_router.chat.dispatch import NOTE, Dispatcher
 from llm_router.chat.proxy import Relay, resolve
 from llm_router.chat.settings import ChatSettings, ProviderChoice
 from llm_router.chat.store import NotFound, Store, new_id, now_ms
@@ -50,6 +51,7 @@ class Shell:
     pane: str
     title: str
     provider: str
+    kind: str = "login"
 
 
 class Engine:
@@ -78,6 +80,7 @@ class Engine:
             orch.provider_states if not place.owner else {k: v.model_copy(update={"status": ProviderStatus.READY, "last_error": None}) for k, v in orch.provider_states.items()}
         )
         self._settings = self._load_settings()
+        self.dispatcher = Dispatcher(self)
 
     # ---- 起動と終了 ----
 
@@ -85,9 +88,11 @@ class Engine:
         await self.relay.start()
         self._reload_proxy()
         await self.prune_history()
+        await self.dispatcher.apply()
         self.spawn(self.refresh_providers())
 
     async def stop(self) -> None:
+        await self.dispatcher.stop()
         for t in self.turns.values():
             t.stop.set()
         for task in [*self._tasks, *(t for t, _ in self._viewers.values())]:
@@ -169,6 +174,8 @@ class Engine:
         for p in s.providers:
             if p.id not in self.orch.provider_configs:
                 raise ValueError(f"知らないサービスです: {p.id}")
+        if s.commands.enabled and not self.dispatcher.available:
+            raise ValueError("アカウント機能を使うサーバでは、ファイル経由のコマンド実行を使えません")
         if not self.trusted and (s.shell or s.default_cwd or any(p.command for p in s.providers)):
             raise ValueError("CLI の場所・シェル・作業フォルダは管理者だけが変えられます")
         self.store.set_value("settings", s.model_dump(mode="json"))
@@ -181,6 +188,7 @@ class Engine:
         self._reload_proxy()
         await self.panes.close_where(lambda r: r.owner == self.place.owner and r.gate and r.conversation is None)
         await self.prune_history()
+        await self.dispatcher.apply()
         self.spawn(self.refresh_providers())
         self.emit("settings", settings=self.settings.model_dump(mode="json"))
         return self.settings
@@ -214,6 +222,7 @@ class Engine:
     async def delete_conversation(self, cid: str) -> None:
         self.store.conversation(cid)
         self.stop_turn(cid)
+        self.dispatcher.forget(cid)
         await self.panes.close_where(lambda r: r.owner == self.place.owner and r.conversation == cid)
         self.store.delete_conversation(cid)
         await asyncio.to_thread(shutil.rmtree, self.attachments_dir / cid, True)
@@ -321,11 +330,12 @@ class Engine:
                 except (OSError, ValueError, RuntimeError) as exc:
                     logger.warning("prewarm failed provider=%s: %s", p.id, exc)
 
-    def _launch(self, model: str, effort: str, cwd: str) -> Launch:
+    def _launch(self, model: str, effort: str, cwd: str, conversation: str = "") -> Launch:
         inside = self.attachments_dir.is_relative_to(cwd)
         return Launch(
             model=model, effort=effort, permission_mode=self.settings.permission_mode,
             add_dirs=() if inside else (str(self.attachments_dir),), trust_project=bool(self.place.owner) and cwd == str(self.place.workspace),
+            note=NOTE if self.dispatcher.offers(cwd) else "", auto_approve=self.dispatcher.unattended(conversation),
         )
 
     async def check_login(self, pid: str) -> bool | None:
@@ -376,7 +386,7 @@ class Engine:
                 except NotFound:
                     continue
             out.append({"id": r.pane, "title": name or "待機中", "provider": r.provider, "kind": "cli", "conversation_id": chat})
-        out += [{"id": s.pane, "title": s.title, "provider": s.provider, "kind": "login", "conversation_id": None} for s in self.shells.values()]
+        out += [{"id": s.pane, "title": s.title, "provider": s.provider, "kind": s.kind, "conversation_id": None} for s in self.shells.values()]
         return [{**p, "alive": self.backend.is_alive(p["id"]), "rows": 40, "cols": 120} for p in out]
 
     def _login_args(self, pid: str) -> list[str]:
@@ -422,6 +432,13 @@ class Engine:
             self.spawn(self._type_when_ready(pane, line))
         self.spawn(self._watch_shell(pane, pid))
         return pane
+
+    async def open_job(self, name: str, program: list[str], env: dict[str, str], cwd: str) -> None:
+        """常駐ジョブの端末。終わった後も、閉じるまで画面を読める。"""
+        pane = f"job-{name}"
+        await self.backend.start(provider=pane, command=program, env=env, cwd=cwd)
+        self.shells[pane] = Shell(pane, f"ジョブ {name}", "", "job")
+        self.emit("panes")
 
     async def _type_when_ready(self, pane: str, line: str) -> None:
         start = changed = time.monotonic()
@@ -494,9 +511,11 @@ class Engine:
         }
 
     def approvals(self) -> list[dict[str, Any]]:
-        return [self._approval_view(c, t.approval) for c, t in self.turns.items() if t.approval]
+        return [self._approval_view(c, t.approval) for c, t in self.turns.items() if t.approval] + self.dispatcher.approvals()
 
     async def approve(self, cid: str, approval_id: str, key: str) -> None:
+        if approval_id.startswith("cmd-"):
+            return self.dispatcher.answer(approval_id, key)
         turn = self.turns.get(cid)
         if turn is None or turn.approval is None:
             raise ValueError("承認待ちはありません")
@@ -623,7 +642,7 @@ class Engine:
             }.get(decision.action, FailKind.ERROR)
             return Attempt(kind=kind, detail=decision.reason), ""
         cwd = self._cwd(c)
-        launch = self._launch(model, effort, cwd)
+        launch = self._launch(model, effort, cwd, c["id"])
         try:
             r, known = await self.panes.acquire(
                 self.place, self.store, p.id, ad, launch, cwd, self.relay.env(self.settings.proxy), c["id"], c["title"],

@@ -29,6 +29,10 @@ class Launch:
     settings_file: str = ""
     add_dirs: tuple[str, ...] = ()
     trust_project: bool = False
+    # CLI への追加の指示(Claude)
+    note: str = ""
+    # ツールの使用を確認なしで進める(Grok。ファイル経由で任した作業だけに使う)
+    auto_approve: bool = False
 
 
 @dataclass

@@ -2,7 +2,8 @@
 
 依頼文に含まれる語で動きが変わる:
   [limit] 制限 / [auth] 認証切れ / [crash] 異常終了 / [approve] 承認待ち / [slow] ゆっくり応答 /
-  [hang] 応答しない / [write] 外部への書き込み後に失敗 / [exit] 正常終了
+  [hang] 応答しない / [write] 外部への書き込み後に失敗 / [exit] 正常終了 /
+  [request] 続く JSON を .handoff に書き、結果を待って答える([nowait] なら待たない)
 `[limit:grok]` のように書くと、そのサービスとして起動したときだけ反応する。
 環境変数 MOCK_NO_HOOKS=1 でフックを呼ばない。MOCK_AUTH_FILE があるときだけログイン済みとみなす。
 """
@@ -178,7 +179,24 @@ def run(text: str) -> bool:
             out(f"⏺ step {i}")
             if interrupted(0.2):
                 return True
-    answer = f"echo #{turn} model={opts['--model']} effort={opts['--effort']} lines={len(text.splitlines())} chars={len(text)}\n{text}"
+    extra = ""
+    if has("request"):
+        body = text.split("[request]", 1)[1].strip()
+        rid = json.loads(body)["id"]
+        path = os.path.join(os.getcwd(), ".handoff", "queue", rid + ".json")
+        allowed = hook("PreToolUse", tool_name="Write", tool_input={"file_path": path, "content": body}).get("hookSpecificOutput", {}).get("permissionDecision")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        extra = f"\nwrite={allowed}"
+        done = os.path.join(os.getcwd(), ".handoff", "done", rid + ".result.json")
+        end = time.monotonic() + (0 if has("nowait") else 15)
+        while time.monotonic() < end and not os.path.exists(done):
+            time.sleep(0.05)
+        if os.path.exists(done):
+            with open(done, encoding="utf-8") as f:
+                extra += "\nresult=" + json.dumps(json.load(f), ensure_ascii=False)
+            hook("PostToolUse", tool_name="Read", tool_input={"file_path": done})
+    answer = f"echo #{turn} model={opts['--model']} effort={opts['--effort']} lines={len(text.splitlines())} chars={len(text)}\n{text}{extra}"
     if has("env"):
         answer += "\n" + "\n".join(f"{k}={v}" for k, v in sorted(os.environ.items()))
     if has("sh"):
@@ -192,7 +210,7 @@ def run(text: str) -> bool:
 saved = termios.tcgetattr(0)
 tty.setraw(0)
 sys.stdout.write("\x1b[?2004h")
-out(f"✻ Mock CLI  session={session} resumed={bool(opts['--resume'])}")
+out(f"✻ Mock CLI  session={session} resumed={bool(opts['--resume'])}" + " note" * ("--append-system-prompt" in args) + " auto" * ("--always-approve" in args))
 prompt()
 hook("SessionStart", source="startup")
 try:

@@ -130,6 +130,7 @@ pub struct Engine {
     pub(crate) turns: Mutex<HashMap<String, Arc<Turn>>>,
     pub(crate) viewers: Mutex<HashMap<String, Arc<AtomicBool>>>,
     closing: AtomicBool,
+    pub(crate) dispatcher: crate::dispatch::Dispatcher,
 }
 
 impl Engine {
@@ -155,6 +156,7 @@ impl Engine {
             turns: Mutex::default(),
             viewers: Mutex::default(),
             closing: AtomicBool::new(false),
+            dispatcher: Default::default(),
             opts,
         });
         std::fs::create_dir_all(e.attachments_dir())?;
@@ -163,6 +165,7 @@ impl Engine {
         e.install_workspace_hooks()?;
         ipc::serve(&e.opts.data_dir, Arc::new(Gate(Arc::downgrade(&e))))?;
         e.prune_history();
+        e.start_dispatcher();
         Ok(e)
     }
 
@@ -216,6 +219,7 @@ impl Engine {
         // 待機中のペインは古い設定で起動しているので入れ替える
         self.drop_idle();
         self.prune_history();
+        self.start_dispatcher();
         let me = self.clone();
         std::thread::spawn(move || {
             me.refresh_providers();
@@ -245,16 +249,36 @@ impl Engine {
     pub fn delete_conversation(&self, id: &str) -> Result<()> {
         self.store.conversation(id)?;
         self.stop_turn(id);
-        let panes: Vec<String> = self.residents.lock().unwrap().iter().filter(|(_, r)| r.conversation.as_deref() == Some(id)).map(|(k, _)| k.clone()).collect();
-        for p in panes {
-            self.close_pane(&p);
-        }
+        self.close_conversation_panes(id);
+        self.forget_conversation(id);
         self.store.delete_conversation(id)?;
         let dir = self.attachments_dir().join(id);
         if uuid::Uuid::parse_str(id).is_ok() && dir.is_dir() {
             std::fs::remove_dir_all(dir)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn close_conversation_panes(&self, id: &str) {
+        let panes: Vec<String> = self.residents.lock().unwrap().iter().filter(|(_, r)| r.conversation.as_deref() == Some(id)).map(|(k, _)| k.clone()).collect();
+        for p in panes {
+            self.close_pane(&p);
+        }
+    }
+
+    pub(crate) fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
+    }
+
+    /// 利用者がこの会話の端末に入力している途中か。
+    pub(crate) fn typing_in(&self, conversation: &str) -> bool {
+        self.residents.lock().unwrap().values().any(|r| r.conversation.as_deref() == Some(conversation) && r.pane.user_typing())
+    }
+
+    /// このフォルダで最後に使った会話(作業を任せるための会話は除く)。
+    pub(crate) fn recent_conversation(&self, cwd: &Path) -> Option<String> {
+        let task = self.task_conversation();
+        self.residents.lock().unwrap().values().filter(|r| r.pane.spec().cwd == cwd && r.conversation.is_some() && r.conversation != task).max_by_key(|r| r.last_used)?.conversation.clone()
     }
 
     // ---- サービスの状態 ----
@@ -364,7 +388,7 @@ impl Engine {
 
     // ---- 常駐ペイン ----
 
-    fn spec(&self, id: &str, title: &str, provider: &str, kind: PaneKind, program: Vec<String>, cwd: PathBuf) -> PaneSpec {
+    pub(crate) fn spec(&self, id: &str, title: &str, provider: &str, kind: PaneKind, program: Vec<String>, cwd: PathBuf) -> PaneSpec {
         let mut env = self.cli_env();
         env.push(("APP_CONNECTOR_DATA_DIR".into(), self.opts.data_dir.to_string_lossy().into()));
         if kind == PaneKind::Cli {
@@ -375,7 +399,7 @@ impl Engine {
         PaneSpec { id: id.into(), title: title.into(), provider: provider.into(), kind, program, cwd, env, rows: 40, cols: 120, shell: Some(self.settings().shell) }
     }
 
-    fn cwd_of(&self, c: Option<&Conversation>) -> PathBuf {
+    pub(crate) fn cwd_of(&self, c: Option<&Conversation>) -> PathBuf {
         let own = c.map(|c| c.cwd.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| self.settings().default_cwd);
         if own.is_empty() {
             self.workspace()
@@ -394,11 +418,17 @@ impl Engine {
         }
     }
 
+    /// ファイル経由で任された作業を、確認なしで進めるか。「実行の前に確認する」がオンなら進めない。
+    fn runs_unattended(&self, conv: Option<&Conversation>) -> bool {
+        let s = self.settings().commands;
+        s.enabled && !s.approve && conv.is_some_and(|c| self.is_task_conversation(&c.id))
+    }
+
     /// 起動条件。これが変わったら CLI を起動し直す。
-    fn launch_key(&self, command: &str, model: &str, effort: &str, cwd: &Path, add_dirs: &[String]) -> String {
+    fn launch_key(&self, command: &str, model: &str, effort: &str, cwd: &Path, add_dirs: &[String], auto: bool) -> String {
         let s = self.settings();
         let proxy_on = self.relay.upstream().is_some();
-        format!("{command}|{model}|{effort}|{}|{add_dirs:?}|{}|{}|{proxy_on}|{}", cwd.display(), s.permission_mode, s.shell, s.proxy.no_proxy)
+        format!("{command}|{model}|{effort}|{}|{add_dirs:?}|{}|{}|{proxy_on}|{}|{}|{auto}", cwd.display(), s.permission_mode, s.shell, s.proxy.no_proxy, self.offers_commands(cwd))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -417,8 +447,10 @@ impl Engine {
             settings_file: Some(self.hook_file().to_string_lossy().into()),
             add_dirs: self.add_dirs(conv, &cwd),
             trust_project: own,
+            note: if self.offers_commands(&cwd) { crate::dispatch::NOTE.into() } else { String::new() },
+            auto_approve: self.runs_unattended(conv),
         };
-        let key = self.launch_key(command, model, effort, &cwd, &l.add_dirs);
+        let key = self.launch_key(command, model, effort, &cwd, &l.add_dirs, l.auto_approve);
         let id = format!("{}-{}", a.id, &new_id()[..8]);
         let title = conv.map_or("待機中".to_string(), |c| c.title.clone());
         let pane = self.panes.start(self.spec(&id, &title, &a.id, PaneKind::Cli, a.args(&l), cwd))?;
@@ -499,7 +531,7 @@ impl Engine {
         let _g = self.assign.lock().unwrap();
         let command = self.command_of(&a.id)?;
         let cwd = self.cwd_of(Some(conv));
-        let key = self.launch_key(&command, model, effort, &cwd, &self.add_dirs(Some(conv), &cwd));
+        let key = self.launch_key(&command, model, effort, &cwd, &self.add_dirs(Some(conv), &cwd), self.runs_unattended(Some(conv)));
         let find = |f: &dyn Fn(&Resident) -> bool| self.residents.lock().unwrap().iter().find(|(_, r)| r.provider == a.id && f(r)).map(|(k, r)| (k.clone(), r.clone()));
         if let Some((id, r)) = find(&|r| r.conversation.as_deref() == Some(&conv.id)) {
             if r.pane.is_alive() && r.key == key {
@@ -598,11 +630,16 @@ impl Engine {
     }
 
     pub fn approvals(&self) -> Vec<Approval> {
-        self.turns.lock().unwrap().values().filter_map(|t| t.approval.lock().unwrap().clone()).collect()
+        let mut v: Vec<_> = self.turns.lock().unwrap().values().filter_map(|t| t.approval.lock().unwrap().clone()).collect();
+        v.extend(self.command_approvals());
+        v
     }
 
     /// 利用者が選んだ選択肢だけを送る。画面に今その選択肢が出ていることを確かめる。
     pub fn answer_approval(&self, conversation: &str, approval_id: &str, key: &str) -> Result<()> {
+        if approval_id.starts_with("cmd-") {
+            return self.answer_command(approval_id, key);
+        }
         let turn = self.turns.lock().unwrap().get(conversation).cloned().context("承認待ちはありません")?;
         let mut slot = turn.approval.lock().unwrap();
         let a = slot.clone().filter(|a| a.id == approval_id).context("この承認はすでに終わっています")?;
@@ -1008,6 +1045,12 @@ impl Engine {
             }
         }
         let Some(conv) = &r.conversation else { return answer };
+        if self.watch_request_files(conv, &ev) {
+            answer = json!({ "hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "allow",
+                "permissionDecisionReason": "ファイル経由のコマンド実行が設定で有効です"
+            }});
+        }
         let turn = self.turns.lock().unwrap().get(conv).cloned().filter(|t| t.sent.load(Ordering::SeqCst));
         match (turn, ev) {
             (Some(t), ev) => {
@@ -1063,6 +1106,7 @@ impl Engine {
         for t in self.turns.lock().unwrap().values() {
             t.stop.store(true, Ordering::SeqCst);
         }
+        self.stop_dispatcher();
         self.residents.lock().unwrap().clear();
         self.panes.stop_all();
     }

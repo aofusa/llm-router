@@ -51,6 +51,10 @@ pub struct Launch {
     pub add_dirs: Vec<String>,
     /// アプリ専用フォルダに置いたフックを使う(Grok)。
     pub trust_project: bool,
+    /// CLI への追加の指示(Claude)。引用符と改行を含めない。
+    pub note: String,
+    /// ツールの使用を確認なしで進める(Grok。ファイル経由で委任した作業だけに使う)。
+    pub auto_approve: bool,
 }
 
 impl Adapter {
@@ -113,7 +117,8 @@ impl Adapter {
         if !l.effort.is_empty() {
             push("--effort", &l.effort);
         }
-        if !l.permission_mode.is_empty() {
+        let auto = l.auto_approve && self.kind == Kind::Grok;
+        if !l.permission_mode.is_empty() && !auto {
             push("--permission-mode", &l.permission_mode);
         }
         for d in &l.add_dirs {
@@ -123,6 +128,12 @@ impl Adapter {
             if let Some(s) = &l.settings_file {
                 push("--settings", s);
             }
+            if !l.note.is_empty() {
+                push("--append-system-prompt", &l.note);
+            }
+        }
+        if auto {
+            a.push("--always-approve".into());
         }
         if self.kind == Kind::Grok {
             // 流れた応答も読み取れるよう、代替画面を使わない
@@ -252,6 +263,20 @@ mod tests {
         assert_eq!(g.map_effort("max"), "high");
         assert_eq!(g.map_effort("low"), "low");
         assert_eq!(g.map_effort(""), "");
+    }
+
+    #[test]
+    fn extra_options_appear_only_when_asked_for() {
+        let args = |id: &str, note: &str, auto_approve| {
+            let l = Launch { command: id.into(), permission_mode: "plan".into(), note: note.into(), auto_approve, ..Default::default() };
+            Adapter::new(id).unwrap().args(&l).join(" ")
+        };
+        for id in ["claude", "grok"] {
+            let a = args(id, "", false);
+            assert!(!a.contains("--append-system-prompt") && !a.contains("--always-approve") && a.contains("--permission-mode plan"), "{a}");
+        }
+        assert!(args("claude", "note", true).contains("--append-system-prompt note") && !args("claude", "note", true).contains("--always-approve"));
+        assert!(args("grok", "note", true).contains("--always-approve") && !args("grok", "note", true).contains("--permission-mode"));
     }
 
     #[test]

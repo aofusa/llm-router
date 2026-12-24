@@ -138,7 +138,8 @@ async def test_members_cannot_reach_the_server(two: tuple[Client, Client, str, P
     _, member, _, _ = two
     mine = (await member.rpc("conversations.create"))["id"]
     s = await member.rpc("settings.get")
-    for change in ({"shell": "/bin/sh"}, {"default_cwd": "/"}, {"providers": [{"id": "claude", "command": "/bin/sh"}]}):
+    assert (await member.rpc("bootstrap"))["commands"] is None
+    for change in ({"shell": "/bin/sh"}, {"default_cwd": "/"}, {"commands": {"enabled": True}}, {"providers": [{"id": "claude", "command": "/bin/sh"}]}):
         assert (await member.raw("settings.set", settings={**s, **change})).status_code == 400
     for name, args in (
         ("panes.shell", {"provider": ""}), ("panes.shell", {"provider": "claude", "command": "sh"}), ("conversations.create", {"cwd": "/"}),
