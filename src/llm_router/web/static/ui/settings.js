@@ -254,7 +254,7 @@ onEvent((e) => {
   if (e.type === 'service_setup') {
     S.info.services = e.status;
     // 入力の途中なら描き直さない
-    if (tab === 'accounts' && !root.contains(document.activeElement?.closest('input'))) setTimeout(draw);
+    if (tab === 'accounts' && !root.contains(document.activeElement?.closest('input:not([type=checkbox])'))) setTimeout(draw);
     return;
   }
   if (e.type === 'commands') {

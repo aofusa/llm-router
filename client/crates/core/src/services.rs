@@ -19,12 +19,7 @@ const RELAY: &str = include_str!("../../../../src/llm_router/services/relay.ps1"
 const SETUP: &str = include_str!("../../../../src/llm_router/services/setup.ps1");
 pub(crate) const GUIDE: &str = include_str!("../../../../src/llm_router/web/static/ui/service-guide.md");
 /// コマンド実行も使えるときに、案内に足す文。
-pub(crate) const PWSH_GUIDE: &str = "
-## PowerShell 7 で組み合わせる
-`kind: run` の `shell` に `\"pwsh\"` を指定すると、上の操作を同じ名前のコマンドとして使える(例: `Search-Slack '障害' -Limit 50 | Group-Object User`)。
-`-Channel` などの引数名は表と同じ。書く操作は、スクリプトの中でも 1 件ずつ承認を待つ。
-PowerShell は全角の “ ” ‘ ’ も引用符として扱うので、本文は `@'` と `'@` で囲んだヒアストリングで書く。
-";
+pub(crate) const PWSH_GUIDE: &str = include_str!("../../../../src/llm_router/web/static/ui/service-guide-pwsh.md");
 const LIMIT: Duration = Duration::from_secs(120);
 const PWSH_MIN: (u32, u32) = (7, 6);
 /// 導入する道具の版・配布元・ハッシュ。

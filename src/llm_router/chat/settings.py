@@ -71,6 +71,17 @@ class CommandSettings(BaseModel):
     task_provider: str = ""
 
 
+class ServiceSettings(BaseModel):
+    """外部サービスの操作(FEAT-041)。オフの間は何も動かさない。"""
+
+    model_config = ConfigDict(extra="ignore")
+    enabled: bool = False
+    slack: bool = False
+    notion: bool = False
+    # PowerShell 7 の場所。空なら自動で探す
+    pwsh: str = ""
+
+
 class ChatSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
     providers: list[ProviderChoice] = Field(default_factory=list)
@@ -88,6 +99,7 @@ class ChatSettings(BaseModel):
     theme: Literal["system", "light", "dark"] = "system"
     send_with_enter: bool = True
     commands: CommandSettings = Field(default_factory=CommandSettings)
+    services: ServiceSettings = Field(default_factory=ServiceSettings)
 
     def checked(self) -> ChatSettings:
         """画面から来た値を整える。直せないものは断る。"""
@@ -99,6 +111,8 @@ class ChatSettings(BaseModel):
         s.commands.notify_after_sec = min(max(s.commands.notify_after_sec, 0), 3600)
         if s.commands.root and not Path(s.commands.root).is_dir():
             raise ValueError(f"実行できる場所が見つかりません: {s.commands.root}")
+        if s.services.pwsh and (not Path(s.services.pwsh).is_absolute() or not Path(s.services.pwsh).is_file()):
+            raise ValueError(f"PowerShell が見つかりません: {s.services.pwsh}")
         s.providers = list({p.id: p for p in reversed(s.providers)}.values())[::-1]
         if s.default_cwd and not Path(s.default_cwd).is_dir():
             raise ValueError(f"作業フォルダが見つかりません: {s.default_cwd}")

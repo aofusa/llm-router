@@ -22,7 +22,10 @@ $set = @{
 function Save([string]$name, $f, [string]$to) {
   $req = [Net.HttpWebRequest]::Create($f.url)
   $req.Timeout = 30000; $req.ReadWriteTimeout = 60000
-  if ($env:HTTPS_PROXY) { $req.Proxy = [Net.WebProxy]::new($env:HTTPS_PROXY) }
+  if ($env:HTTPS_PROXY) {
+    $u = [Uri]$env:HTTPS_PROXY; $req.Proxy = [Net.WebProxy]::new($u.GetLeftPart('Authority').Replace("$($u.UserInfo)@", ''))
+    if ($u.UserInfo) { $n, $p = $u.UserInfo -split ':', 2 | ForEach-Object { [Uri]::UnescapeDataString($_) }; $req.Proxy.Credentials = [Net.NetworkCredential]::new($n, $p) }
+  }
   $res = $req.GetResponse()
   try {
     $from = $res.GetResponseStream(); $file = [IO.File]::Create($to)

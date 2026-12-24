@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from llm_router.chat import services
 from llm_router.chat.store import NotFound, new_id, now_ms
 from llm_router.providers.hooks import HookEvent
 from llm_router.sessions.pty_backend import PRIVATE_ENV
@@ -41,10 +42,15 @@ NOTE = (
     "To run shell commands, start servers or delegate work, use the request files described in .handoff/GUIDE.md "
     "in the working directory. Read that guide before the first command and follow it."
 )
+SERVICE_NOTE = (
+    "To read or write the Slack and Notion accounts of the user, use the request files described in .handoff/GUIDE.md "
+    "in the working directory. Read that guide before the first request and follow it."
+)
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
-KINDS = ("run", "task", "job", "screen", "keys", "kill", "jobs", "reset-shell")
+KINDS = ("run", "task", "job", "screen", "keys", "kill", "jobs", "reset-shell", "service")
 ASKED = ("run", "task", "job", "keys")
+UNSURE = "it is not known whether this was sent; check the service before doing anything else"
 _KEYS = {
     "Enter": "\r", "Escape": "\x1b", "Tab": "\t", "BTab": "\x1b[Z", "Space": " ", "BSpace": "\x7f",
     "Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D", "Home": "\x1b[H", "End": "\x1b[F",
@@ -95,6 +101,11 @@ class Request:
     lines: str = ""
     wait: str = ""
     reason: str = ""
+    # kind=service の操作と引数
+    command: str = ""
+    args: Any = None
+    # run の中から出された依頼なら、その run の id
+    parent: str = ""
 
 
 def load(body: str) -> Request:
@@ -118,6 +129,7 @@ def load(body: str) -> Request:
         shell=text("shell"), executor=text("executor"), cwd=text("cwd"), name=text("name"), text=text("text"),
         keys=[k for k in map(one, keys if isinstance(keys, list) else [keys]) if k], enter=flag("enter"), parallel=flag("parallel"),
         timeout=text("timeout_sec"), lines=text("lines"), wait=text("wait_ms"), reason=text("reason"),
+        command=text("command"), args=v.get("args"), parent=text("parent"),
     )
 
 
@@ -135,7 +147,7 @@ def problem(q: Request, file_id: str, folder: Path, root: Path) -> str:
     if q.id != file_id:
         return f"id field ({q.id}) must equal the file name ({file_id})"
     if q.kind not in KINDS:
-        return "kind must be run, task, job, screen, keys, kill, jobs or reset-shell"
+        return "kind must be run, task, job, screen, keys, kill, jobs, reset-shell or service"
     if q.kind in ("job", "screen", "keys", "kill") and not NAME_RE.fullmatch(q.name):
         return "name must match ^[a-z0-9][a-z0-9-]{0,31}$"
     if q.kind in ("run", "job"):
@@ -143,8 +155,8 @@ def problem(q: Request, file_id: str, folder: Path, root: Path) -> str:
             return f"script is required for kind={q.kind}"
         if q.shell == "powershell":
             return "shell=powershell is only available on Windows; use bash"
-        if q.shell not in ("", "bash"):
-            return "shell must be bash or powershell"
+        if q.shell not in ("", "bash", "pwsh"):
+            return "shell must be bash, powershell or pwsh"
     if q.kind == "run" and q.executor not in ("", "direct"):
         return "executor must be direct; use kind=task to delegate"
     if q.kind == "task" and not q.task.strip():
@@ -174,12 +186,16 @@ class Running:
     conversation: str
     task: bool
     parallel: bool
+    service: bool = False
+    # 外部への書き込みを送り始めたか
+    sending: bool = False
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
 class Waiting:
     view: dict[str, Any]
+    parent: str = ""
     answer: bool | None = None
 
 
@@ -216,10 +232,12 @@ class Dispatcher:
         self.e = engine
         self.folder: Path | None = None
         self.error = ""
+        # 今の設定で書いた案内
+        self.guide = ""
         self.claims: dict[str, str] = {}
         self.running: dict[str, Running] = {}
-        # 会話 → 次に引き継ぐ状態。値に秘密が入りうるので、ファイルには残さない
-        self.shells: dict[str, str] = {}
+        # 会話とシェル → 次に引き継ぐ状態。値に秘密が入りうるので、ファイルには残さない
+        self.shells: dict[tuple[str, str], str] = {}
         self.notices: list[tuple[str, str, str]] = []
         self.seen: set[str] = set()
         self.waiting: dict[str, Waiting] = {}
@@ -239,8 +257,13 @@ class Dispatcher:
         return not self.e.place.owner
 
     @property
-    def enabled(self) -> bool:
+    def commands(self) -> bool:
         return self.available and self.settings.enabled
+
+    @property
+    def enabled(self) -> bool:
+        """依頼ファイルを受け付けるか。"""
+        return self.available and (self.settings.enabled or self.e.settings.services.enabled)
 
     def target(self) -> Path:
         return Path(self.e.settings.default_cwd or self.e.place.workspace).resolve()
@@ -248,9 +271,19 @@ class Dispatcher:
     def offers(self, cwd: str) -> bool:
         return self.enabled and Path(cwd).resolve() == self.target()
 
+    def note(self, cwd: str) -> str:
+        """この作業フォルダの CLI に渡す、依頼ファイルの案内。"""
+        if not self.offers(cwd):
+            return ""
+        return " ".join(n for on, n in ((self.settings.enabled, NOTE), (self.e.settings.services.enabled, SERVICE_NOTE)) if on)
+
+    def _guide(self) -> str:
+        c, s = self.settings.enabled, self.e.settings.services.enabled
+        return "\n".join(p.read_text(encoding="utf-8") for on, p in ((c, GUIDE), (s, services.GUIDE), (c and s, services.PWSH_GUIDE)) if on)
+
     def unattended(self, conversation: str) -> bool:
         """ファイル経由で任された作業を、確認なしで進めるか。"""
-        return self.enabled and not self.settings.approve and self.is_task(conversation)
+        return self.commands and not self.settings.approve and self.is_task(conversation)
 
     def is_task(self, conversation: str) -> bool:
         return self.task is not None and self.task[0] == conversation
@@ -273,28 +306,36 @@ class Dispatcher:
             self._loop = None
         await self._reset()
 
-    async def _reset(self) -> None:
-        """実行中のものとジョブを終わらせ、覚えていることを消す。"""
+    async def _stop_commands(self) -> None:
+        """実行中のものとジョブを止める。連携の操作には触れない。"""
         for r in self.running.values():
-            r.cancel.set()
+            if not r.service:
+                r.cancel.set()
+        self.shells.clear()
         if self.task:
             cid, self.task = self.task[0], None
             self.e.stop_turn(cid)
             await self.e.panes.close_where(lambda r: r.owner == self.e.place.owner and r.conversation == cid)
-        for w in self.waiting.values():
-            self._approval_done(w)
         for job in list(self.jobs):
             await self.e.close_pane(f"job-{job}")
+        self.jobs.clear()
+
+    async def _reset(self) -> None:
+        """すべてを終わらせ、覚えていることを消す。"""
+        for r in self.running.values():
+            r.cancel.set()
+        await self._stop_commands()
+        for w in self.waiting.values():
+            self._approval_done(w)
         end = time.monotonic() + 8
         while self.running and time.monotonic() < end:
             await asyncio.sleep(0.02)
-        self.jobs.clear()
         for known in (self.claims, self.shells, self.notices, self.seen, self.waiting):
             known.clear()
         self.folder = None
 
     def forget(self, conversation: str) -> None:
-        self.shells.pop(conversation, None)
+        self.shells = {k: v for k, v in self.shells.items() if k[0] != conversation}
         self.notices = [n for n in self.notices if n[0] != conversation]
         for r in self.running.values():
             if r.conversation == conversation:
@@ -356,7 +397,7 @@ class Dispatcher:
         if key not in ("1", "2"):
             raise ValueError("選択肢がありません")
         w.answer = key == "1"
-        self.e.store.audit(w.view["conversation_id"], w.view["provider"], "approval", f"{w.view['tool']}: {'実行する' if w.answer else '断る'}")
+        self.e.store.audit(w.view["conversation_id"], w.view["provider"], "approval", f"{w.view['tool']}: {dict(w.view['options'])[key]}")
         self._approval_done(w)
 
     def _approval_done(self, w: Waiting) -> None:
@@ -369,14 +410,17 @@ class Dispatcher:
                 del self.waiting[q.id]
             return w.answer
         shown = {k: getattr(q, k) for k in ("kind", "script", "task", "name", "text", "keys", "shell", "cwd", "reason")}
+        self._ask(q, conversation, "コマンドの実行", {k: v for k, v in shown.items() if v}, "この内容を実行しますか?", "実行する")
+        return None
+
+    def _ask(self, q: Request, conversation: str, tool: str, shown: dict[str, Any], question: str, yes: str) -> None:
         view = {
-            "id": f"cmd-{new_id()}", "conversation_id": conversation, "pane_id": "", "provider": self._provider(conversation), "tool": "コマンドの実行",
-            "input": {k: v for k, v in shown.items() if v}, "question": "この内容を実行しますか?", "options": [["1", "実行する"], ["2", "断る"]],
+            "id": f"cmd-{new_id()}", "conversation_id": conversation, "pane_id": "", "provider": self._provider(conversation), "tool": tool,
+            "input": shown, "question": question, "options": [["1", yes], ["2", "断る"]],
         }
-        self.waiting[q.id] = Waiting(view)
+        self.waiting[q.id] = Waiting(view, q.parent)
         self.e.store.audit(conversation, view["provider"], "approval_requested", f"{view['tool']} {json.dumps(view['input'], ensure_ascii=False)}")
         self.e.emit("approval", approval=view)
-        return None
 
     # ---- 見張り ----
 
@@ -399,8 +443,8 @@ class Dispatcher:
         base.chmod(0o700)
         mark.write_text(OWNER, encoding="utf-8")
         (base / ".gitignore").write_text("*\n", encoding="utf-8")
-        shutil.copyfile(GUIDE, base / "GUIDE.md")
         self.folder = folder
+        self._write_guide()
         for p in list((base / "active").iterdir()):
             if p.suffix == ".json" and not self._at("done", f"{p.stem}.result.json").exists():
                 self._finish(p.stem, "", now_ms(), Done("error", summary="the app was restarted while this request was running; it was not completed"))
@@ -411,6 +455,11 @@ class Dispatcher:
                 if time.time() - p.lstat().st_mtime > days * 86_400:
                     p.unlink(missing_ok=True)
         self._tell("")
+
+    def _write_guide(self) -> None:
+        assert self.folder
+        self.guide = self._guide()
+        (self.folder / ".handoff" / "GUIDE.md").write_text(self.guide, encoding="utf-8")
 
     def _tell(self, error: str) -> None:
         if error != self.error:
@@ -447,6 +496,10 @@ class Dispatcher:
             if self.folder:
                 await self._reset()
             self._prepare(folder)
+        elif self._guide() != self.guide:
+            if not s.enabled:
+                await self._stop_commands()
+            self._write_guide()
         self._send_notices(s)
         if self._at("STOP").exists():
             return 0.5
@@ -460,11 +513,11 @@ class Dispatcher:
             if not ID_RE.fullmatch(rid):
                 self._reject(file, "", "", f"file name '{rid}' is not a valid id (^[a-z0-9][a-z0-9-]{{0,63}}$)", answer=False)
                 continue
-            conversation = self.claims.get(rid) or self._recent(folder)
+            claimed = self.claims.get(rid)
             if self._at("done", f"{rid}.result.json").exists() or self._at("active", f"{rid}.json").exists():
                 why = f"id {rid} was already used; choose a new id"
                 self._reject(file, rid, "", why, answer=False)
-                self._notice(conversation, "", f"[dispatch] request {rid} rejected: {why}")
+                self._notice(claimed or self._recent(folder), "", f"[dispatch] request {rid} rejected: {why}")
                 continue
             try:
                 q = load(file.read_text(encoding="utf-8"))
@@ -475,23 +528,39 @@ class Dispatcher:
                 if now_ms() - queued >= 5000:
                     self._reject(file, rid, "", f"invalid JSON: {exc}")
                 continue
+            # run の中から出された依頼は、その run の会話のものとして扱う
+            owner = next((r.conversation for i, r in self.running.items() if i == q.parent and not r.service), None)
+            conversation = claimed or owner or self._recent(folder)
             why = problem(q, rid, folder, root)
             # フックのない CLI では依頼元が分からない。任された側からの依頼かもしれないので、応答中は断る
             unknown = rid not in self.claims and self.task is not None and self.task[0] in self.e.turns
+            if why:
+                pass
+            elif q.kind != "service":
+                why = "" if s.enabled else "running commands is turned off in the app settings"
+            elif q.parent and owner is None:
+                why = "the script that made this request has ended"
+            elif unknown or self.is_task(conversation):
+                why = "a delegated task cannot use external services"
+            else:
+                why = self.e.services.problem(q.command, q.args)
             if not why and q.kind == "task" and (unknown or self.is_task(conversation)):
                 why = "a delegated task cannot delegate further"
             if why:
                 self._reject(file, rid, q.kind, why)
                 continue
             # run と task は会話ごとに順番を守る。ほかは待っている run を追い越せる
-            ordered = q.kind in ("run", "task")
-            if ordered and (conversation in blocked or not self._can_start(q, conversation, s.max_parallel)):
-                blocked.add(conversation)
+            ordered = q.kind in ("run", "task", "service")
+            # 連携は run と別の列にする。run の中から出され、その run が結果を待っていることがある
+            line = f"service {conversation}" if q.kind == "service" else conversation
+            if ordered and (line in blocked or not self._can_start(q, conversation, s.max_parallel)):
+                blocked.add(line)
                 continue
-            if s.approve and q.kind in ASKED:
+            # 外部の文章を読んだ後は、そこに書かれた指示に従ったものかもしれないので、設定に関係なく確認する
+            if q.kind in ASKED and (s.approve or self.e.services.read_outside(conversation)):
                 answer = self._approved(q, conversation)
                 if answer is None:
-                    blocked.add(conversation)
+                    blocked.add(line)
                     continue
                 if not answer:
                     self._reject(file, rid, q.kind, "not approved by the user")
@@ -502,8 +571,8 @@ class Dispatcher:
                 self.e.store.audit(conversation, self._provider(conversation), "command", f"{rid} {q.kind} {q.name} {(q.script or q.task or q.text)[:500]}".strip())
             if ordered:
                 if not q.parallel:
-                    blocked.add(conversation)
-                self.running[rid] = Running(conversation, q.kind == "task", q.parallel)
+                    blocked.add(line)
+                self.running[rid] = Running(conversation, q.kind == "task", q.parallel, q.kind == "service")
                 self._event(event="start", id=rid, kind=q.kind)
                 self.e.spawn(self._execute(q, conversation, queued, folder, root))
             else:
@@ -516,7 +585,7 @@ class Dispatcher:
     def _can_start(self, q: Request, conversation: str, limit: int) -> bool:
         if q.kind == "task" and any(r.task for r in self.running.values()):
             return False
-        mine = [r for r in self.running.values() if r.conversation == conversation]
+        mine = [r for r in self.running.values() if r.conversation == conversation and r.service == (q.kind == "service")]
         return not mine or (q.parallel and all(r.parallel for r in mine) and len(self.running) < limit)
 
     async def _execute(self, q: Request, conversation: str, queued: int, folder: Path, root: Path) -> None:
@@ -524,18 +593,21 @@ class Dispatcher:
         run = self.running[q.id]
         try:
             try:
-                work = self._run_script if q.kind == "run" else self._run_task
+                work = {"run": self._run_script, "service": self._run_service}.get(q.kind, self._run_task)
                 d = await work(q, run, folder, root)
             except (OSError, ValueError, NotFound) as exc:
                 d = Done("error", summary=str(exc))
             except asyncio.CancelledError:
-                self._finish(q.id, q.kind, started, Done("error", summary="stopped because the server was closed"))
+                if self.folder:
+                    self._finish(q.id, q.kind, started, Done("unknown", summary=f"{UNSURE}: the server was closed") if run.sending else Done("error", summary="stopped because the server was closed"))
                 raise
-            self._finish(q.id, q.kind, started, d)
+            # 終わらせる途中で、待ちきれずに片付けたあとなら書かない
+            if self.folder:
+                self._finish(q.id, q.kind, started, d)
         finally:
             self.running.pop(q.id, None)
         s = self.settings
-        if self.enabled and s.notify and now_ms() - queued >= s.notify_after_sec * 1000:
+        if self.enabled and s.notify and not q.parent and now_ms() - queued >= s.notify_after_sec * 1000:
             code = "" if d.code is None else d.code
             self._notice(conversation, q.id, f"[dispatch] {q.id} finished: status={d.status} exit={code}. Read .handoff/done/{q.id}.result.json and continue.")
 
@@ -582,20 +654,78 @@ class Dispatcher:
     def _env(self, rid: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
         env |= self.e.relay.env(self.e.settings.proxy)
-        return {"LANG": "C.UTF-8", **env, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "CCWORK_REQUEST_ID": rid}
+        return {"LANG": "C.UTF-8", **self.e.services.runtime_env(), **env, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "CCWORK_REQUEST_ID": rid}
+
+    async def _run_service(self, q: Request, run: Running, folder: Path, root: Path) -> Done:
+        """外部サービスの操作。書くものは、宛先を調べて利用者に見せ、承認された内容だけを送る。"""
+        sv, audit, cid = self.e.services, self.e.store.audit, run.conversation
+        service, writes = services.COMMANDS[q.command]
+        provider, args = self._provider(cid), q.args
+
+        def gone() -> bool:
+            return run.cancel.is_set() or bool(q.parent and q.parent not in self.running)
+
+        async def ask(preview: bool) -> Any:
+            """読む操作は、止められたらすぐにやめる。送り始めた書き込みは途中で止めない。"""
+            work = asyncio.create_task(sv.call(q.command, args, preview))
+            try:
+                while not work.done():
+                    await asyncio.wait({work}, timeout=0.05)
+                    if gone() and not run.sending:
+                        raise services.Refused("stopped because the server or the conversation was closed")
+                return work.result()
+            finally:
+                if not work.done():
+                    work.cancel()
+                    await asyncio.wait({work}, timeout=5)
+
+        if writes:
+            try:
+                look = await ask(preview=True)
+            except (services.Refused, services.Unknown) as exc:
+                return Done("failed", 1, str(exc))
+            args = look["args"]
+            shown = {"操作": look["what"], "アカウント": look["account"], "宛先": look["target"], **({"場所": look["url"]} if look.get("url") else {}), **args}
+            self._ask(q, cid, f"{services.TITLES[service]}への書き込み", shown, "あなたのアカウントで、この内容を送りますか?", "送る")
+            while (w := self.waiting.get(q.id)) and w.answer is None and not gone():
+                await asyncio.sleep(0.05)
+            w = self.waiting.pop(q.id, None)
+            if w and w.answer is None:
+                self._approval_done(w)
+            if not w or not w.answer or gone():
+                return Done("rejected", None, "not approved by the user")
+            run.sending = True
+            # 止められても、送り始めたことが残るようにする
+            audit(cid, provider, "external_write", services.describe(q.command, args))
+        else:
+            audit(cid, provider, "service_read", services.describe(q.command, args))
+        try:
+            data = await ask(preview=False)
+            self._at("done", f"{q.id}.stdout.txt").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            d, note = Done("done", 0), "成功"
+        except services.Unknown as exc:
+            d, note = Done("unknown", None, f"{UNSURE}: {exc}"), f"結果が不明: {exc}"
+        except services.Refused as exc:
+            d, note = Done("failed", 1, str(exc)), f"失敗: {exc}"
+        if writes:
+            audit(cid, provider, "external_write", f"{q.command}: {note}")
+        return d
 
     async def _run_script(self, q: Request, run: Running, folder: Path, root: Path) -> Done:
         limit = number(q.timeout, 300, 1, 3600) or 300
-        user, wrap, state, place = (self._at("active", q.id + x) for x in (".user.sh", ".wrap.sh", ".state", ".cwd"))
+        user, wrap, state, place = (self._at("active", q.id + x) for x in ((".user.ps1", ".wrap.ps1") if q.shell == "pwsh" else (".user.sh", ".wrap.sh")) + (".state", ".cwd"))
         cwd = resolve_cwd(q.cwd, folder, root) if q.cwd else None
         if q.cwd and cwd is None:
             raise ValueError("cwd is outside the allowed folder")
+        key = (run.conversation, q.shell or "bash")
+        if q.shell == "pwsh":
+            return await self._watch_script(q, run, folder, limit, key, await self._wrap_pwsh(q, cwd, key, user, wrap, place), (user, wrap, state, place))
         bash = shutil.which("bash")
         if not bash:
             raise ValueError("bash was not found")
         at = {k: shlex.quote(str(p)) for k, p in (("state", state), ("place", place), ("user", user))}
         user.write_text(q.script, encoding="utf-8")
-        _write(state, self.shells.get(run.conversation, ""), private=True)
+        _write(state, self.shells.get(key, ""), private=True)
         wrap.write_text(
             f"""__ccw_state={at["state"]}
 . "$__ccw_state"
@@ -608,15 +738,48 @@ trap 'exit 143' TERM
 """,
             encoding="utf-8",
         )
+        return await self._watch_script(q, run, folder, limit, key, [bash, "--noprofile", "--norc", str(wrap)], (user, wrap, state, place))
+
+    async def _wrap_pwsh(self, q: Request, cwd: Path | None, key: tuple[str, str], user: Path, wrap: Path, place: Path) -> list[str]:
+        """引き継ぐのは作業フォルダだけ。連携がオンなら、その操作をコマンドとして使えるようにする。"""
+
+        def ps(p: Path | str) -> str:
+            return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(p)) + "'"
+
+        old = self.shells.get(key, "")
+        start = cwd or (Path(old) if old and Path(old).is_dir() else None)
+        go = (f"Set-Location -LiteralPath {ps(start)}\n" if start else "") + (f". {ps(services.RELAY)}\n" if self.e.settings.services.enabled else "")
+        user.write_text(q.script, encoding="utf-8")
+        wrap.write_text(
+            f"""[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+{go}$__ccwCode = 0
+try {{ . {ps(user)}; if ($LASTEXITCODE) {{ $__ccwCode = $LASTEXITCODE }} }}
+catch {{ [Console]::Error.WriteLine($_.ToString()); $__ccwCode = 1 }}
+finally {{ [IO.File]::WriteAllText({ps(place)}, (Get-Location).ProviderPath) }}
+exit $__ccwCode
+""",
+            encoding="utf-8",
+        )
+        return [*await self.e.services.find_pwsh(), "-NoProfile", "-NonInteractive", "-File", str(wrap)]
+
+    async def _watch_script(self, q: Request, run: Running, folder: Path, limit: int, key: tuple[str, str], command: list[str], files: tuple[Path, ...]) -> Done:
+        _, _, state, place = files
+        env = {**self._env(q.id), "CCWORK_HANDOFF": str(folder / ".handoff")}
         proc = None
         asked = False
         try:
             with self._at("done", f"{q.id}.stdout.txt").open("wb") as out, self._at("done", f"{q.id}.stderr.txt").open("wb") as err:
                 proc = await asyncio.create_subprocess_exec(
-                    bash, "--noprofile", "--norc", str(wrap), cwd=folder, env=self._env(q.id), stdin=asyncio.subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True,
+                    *command, cwd=folder, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True,
                 )  # fmt: skip
             ended, cancelled = asyncio.create_task(proc.wait()), asyncio.create_task(run.cancel.wait())
-            await asyncio.wait({ended, cancelled}, timeout=limit, return_when=asyncio.FIRST_COMPLETED)
+            left = float(limit)
+            while left > 0 and not ended.done() and not cancelled.done():
+                at = time.monotonic()
+                await asyncio.wait({ended, cancelled}, timeout=min(left, 0.25), return_when=asyncio.FIRST_COMPLETED)
+                # 中から出した書き込みの承認を待つ間は、時間を数えない
+                if not any(w.parent == q.id and w.answer is None for w in self.waiting.values()):
+                    left -= time.monotonic() - at
             cancelled.cancel()
             if not ended.done():
                 asked = True
@@ -629,11 +792,13 @@ trap 'exit 143' TERM
                 # 裏で動かしたままのプロセスを残さない
                 _kill(proc.pid, signal.SIGKILL)
             after = place.read_text(encoding="utf-8").strip() if place.exists() else ""
-            if after and state.exists():
-                self.shells[run.conversation] = state.read_text(encoding="utf-8")
-            for p in (user, wrap, state, place):
+            if after and key[1] == "pwsh":
+                self.shells[key] = after
+            elif after and state.exists():
+                self.shells[key] = state.read_text(encoding="utf-8")
+            for p in files:
                 p.unlink(missing_ok=True)
-        extra = {"shell": "bash", "cwd_after": after}
+        extra = {"shell": key[1], "cwd_after": after}
         if run.cancel.is_set():
             return Done("error", summary="stopped because the server or the conversation was closed", extra=extra)
         if asked:
@@ -721,7 +886,7 @@ trap 'exit 143' TERM
         self.jobs = {j for j in self.jobs if f"job-{j}" in self.e.shells}
         known = q.name in self.jobs
         if q.kind == "reset-shell":
-            self.shells.pop(conversation, None)
+            self.shells = {k: v for k, v in self.shells.items() if k[0] != conversation}
             return ok("shell state cleared (cwd and exported variables reset)")
         if q.kind == "jobs":
             rows = [f"{j}\t" + (f"exited({c})" if (c := exited(j)) else "running") for j in sorted(self.jobs)]
@@ -730,13 +895,14 @@ trap 'exit 143' TERM
             if known:
                 return bad(f"job {q.name} already exists (kill it first or use another name)")
             cwd = resolve_cwd(q.cwd, folder, root) if q.cwd else folder
-            script, code = self._at("jobs", f"{q.name}.sh"), self._at("jobs", f"{q.name}.exit")
+            script, code = self._at("jobs", f"{q.name}.{'ps1' if q.shell == 'pwsh' else 'sh'}"), self._at("jobs", f"{q.name}.exit")
             script.write_text(q.script, encoding="utf-8")
             code.unlink(missing_ok=True)
             # Ctrl+C はジョブだけに届かせ、終わったあとも画面を読めるようにしておく
-            keep = 'trap : INT; bash --noprofile --norc "$1"; echo $? > "$2.tmp"; mv "$2.tmp" "$2"; while :; do sleep 3600; done'
+            keep = 'trap : INT; to=$1; shift; "$@"; echo $? > "$to.tmp"; mv "$to.tmp" "$to"; while :; do sleep 3600; done'
             try:
-                await self.e.open_job(q.name, ["bash", "--noprofile", "--norc", "-c", keep, "job", str(script), str(code)], {**self._env(q.id), "CCWORK_JOB": q.name}, str(cwd or folder))
+                command = [*await self.e.services.find_pwsh(), "-NoProfile", "-File"] if q.shell == "pwsh" else ["bash", "--noprofile", "--norc"]
+                await self.e.open_job(q.name, ["bash", "--noprofile", "--norc", "-c", keep, "job", str(code), *command, str(script)], {**self._env(q.id), "CCWORK_JOB": q.name}, str(cwd or folder))
             except (OSError, ValueError, RuntimeError) as exc:
                 return Done("error", None, str(exc)), ""
             self.jobs.add(q.name)
