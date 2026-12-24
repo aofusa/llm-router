@@ -1,6 +1,6 @@
 @echo off
-rem Windows の画面の自己診断。SSH では窓を作れないので、デスクトップから実行する。
-rem 結果は .work\smoke-windows.json に残る。実物の claude / grok は表示だけ確かめ、依頼は送らない。
+rem Window self-test. Run it from the desktop: SSH sessions cannot open a window.
+rem Result: .work\smoke-windows.json. The real claude / grok are only displayed; no prompt is sent.
 cd /d "%~dp0\..\.."
 set APP_CONNECTOR_DATA_DIR=%CD%\.work\smoke-data-%RANDOM%
 set APP_CONNECTOR_SECRET_STORE=file

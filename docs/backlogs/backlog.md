@@ -54,6 +54,7 @@
 | FEAT-035 | [クライアント] ChatGPT プロバイダ | P2 | TODO | FEAT-027, FEAT-036 | [FEAT-035_chatgpt-provider.md](features/FEAT-035_chatgpt-provider.md) |
 | FEAT-036 | [クライアント] 管理シェルと CLI の常駐 | P0 | REVIEW | FEAT-019 | [FEAT-036_managed-shell.md](features/FEAT-036_managed-shell.md) |
 | FEAT-037 | デスクトップアプリ app-connector のリポジトリ統合 | P1 | DONE | FEAT-015, FEAT-033 | [FEAT-037_integrate-client.md](features/FEAT-037_integrate-client.md) |
+| FEAT-038 | [クライアント] Windows の 1 フォルダ起動と別端末での確認 | P1 | DONE | FEAT-033, FEAT-037 | [FEAT-038_windows-portable.md](features/FEAT-038_windows-portable.md) |
 
 ---
 
@@ -65,6 +66,8 @@
 | BUG-002 | 回答文の語句を制限と誤判定する | 高 | DONE | FEAT-014 | [BUG-002_rate-limit-false-positive.md](bugs/BUG-002_rate-limit-false-positive.md) |
 | BUG-003 | プロンプトの改行が失われる | 中 | DONE | FEAT-014 | [BUG-003_prompt-newlines-lost.md](bugs/BUG-003_prompt-newlines-lost.md) |
 | BUG-004 | SSE が途中経過を流さない | 中 | DONE | FEAT-014 | [BUG-004_sse-not-streaming.md](bugs/BUG-004_sse-not-streaming.md) |
+| BUG-005 | [クライアント] ログイン用シェルの入力が PowerShell の履歴に残る | 中 | DONE | FEAT-036 | [BUG-005_powershell-history.md](bugs/BUG-005_powershell-history.md) |
+| BUG-006 | [クライアント] CLI の初回設定とログイン待ちの画面を見分けられない | 中 | REVIEW | FEAT-036 | [BUG-006_first-run-screens.md](bugs/BUG-006_first-run-screens.md) |
 
 ---
 

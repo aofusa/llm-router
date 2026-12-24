@@ -11,6 +11,9 @@ Claude Code や Grok Build の公式 CLI をアプリの中で対話画面のま
 
 普段の端末からも、`app-connector list` で一覧を見て `app-connector attach <名前>` で同じ画面に入れる(離れるときは Ctrl+])。
 
+### Windows で 1 つのフォルダに収めて使う
+exe を `app-connector.exe` という名前で置き、`packaging/windows-portable/` の 3 つの `.cmd` を同じフォルダに入れて `start.cmd` で起動する。アプリと CLI の設定・履歴・ログイン情報がすべてそのフォルダに入る。普段の CLI とは別にログインが要る。
+
 ## ビルド
 コマンドは `client/` で実行する。画面は `../src/llm_router/web/static/ui/` を使うため、リポジトリ全体が必要。
 

@@ -24,6 +24,9 @@ impl Shell {
                 let line: Vec<String> = program.iter().map(|a| format!("'{}'", a.replace('\'', "''"))).collect();
                 c.arg("-Command");
                 c.arg(format!("& {}; exit $LASTEXITCODE", line.join(" ")));
+            } else {
+                // 入力を PowerShell の履歴ファイル(利用者のホーム配下)に残さない
+                c.args(["-NoExit", "-Command", "Set-PSReadLineOption -HistorySaveStyle SaveNothing -ErrorAction SilentlyContinue"]);
             }
         } else {
             c.arg("-l");

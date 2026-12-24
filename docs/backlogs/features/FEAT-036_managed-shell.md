@@ -27,3 +27,5 @@ PTY / ConPTY 上のシェルで CLI を対話画面のまま常駐させる。�
 表示を確かめた範囲: Mac はアプリの窓で Claude、Windows は窓を使わない試験で Claude と Grok。Windows のアプリの窓と、Mac の Grok は未確認。
 
 入力はログに書かない作りだが、ほかの OS ユーザーからの接続拒否とあわせて、専用の試験はしていない。
+
+Windows では、入力が PowerShell の履歴に残る不具合が見つかり直した(BUG-005)。macOS のシェルの履歴は未確認。
