@@ -15,6 +15,9 @@
 ## 修正
 Claude のテーマ選択は「端末で確かめる」案内、Grok のブラウザ承認待ちは「ログインが必要」として扱う。
 
+2026-12-25: Claude 2.1.358 の「Trust this repository?」と、Grok の「Choose a sign-in method」を加えた。
+
 ## 受け入れ基準
 - [x] 2 つの画面を見分ける(`first_run_screens_need_the_user`)
+- [x] 実物の CLI で、コマンドに案内が返る(FEAT-039)
 - [ ] 実際のアプリの窓で案内が出る
