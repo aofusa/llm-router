@@ -2,6 +2,7 @@
 mod attachments;
 mod cli;
 mod connectors;
+mod dispatch;
 pub mod engine;
 mod handoff;
 pub mod proxy;

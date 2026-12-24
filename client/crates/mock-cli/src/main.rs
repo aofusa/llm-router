@@ -4,6 +4,7 @@
 //! 依頼文に含まれる語で動きが変わる:
 //!   [limit] 制限 / [auth] 認証切れ / [crash] 異常終了 / [approve] 承認待ち / [slow] ゆっくり応答 /
 //!   [hang] 応答しない / [write] 外部への書き込み後に失敗 / [exit] 正常終了
+//!   [request] 続く JSON を .handoff に書き、結果を待って答える([nowait] なら待たない)
 //! `[limit:mock-a]` のように書くと、そのサービスとして起動したときだけ反応する。
 //! 環境変数 MOCK_FAIL=limit|auth で常に失敗、MOCK_NO_HOOKS=1 でフックなし、
 //! MOCK_LOG=フォルダ で受け取った入力を記録する。
@@ -19,6 +20,7 @@ struct Cli {
     resumed: bool,
     model: String,
     effort: String,
+    note: bool,
     hooks: Value,
     input: String,
     turn: usize,
@@ -31,6 +33,7 @@ fn parse() -> Cli {
         resumed: false,
         model: "default".into(),
         effort: "default".into(),
+        note: false,
         hooks: Value::Null,
         input: String::new(),
         turn: 0,
@@ -67,6 +70,7 @@ fn parse() -> Cli {
                 c.resumed = true;
             }
             "--model" | "-m" => c.model = it.next().unwrap_or_default(),
+            "--append-system-prompt" => c.note = it.next().is_some_and(|n| n.contains(".handoff/GUIDE.md") && !n.contains('"')),
             "--effort" => c.effort = it.next().unwrap_or_default(),
             _ => {}
         }
@@ -285,8 +289,27 @@ impl Cli {
                 }
             }
         }
+        let mut extra = String::new();
+        if has("[request]") {
+            let body = text.split_once("[request]").unwrap().1.trim();
+            let id = serde_json::from_str::<Value>(body).unwrap()["id"].as_str().unwrap().to_string();
+            let base = std::env::current_dir().unwrap().join(".handoff");
+            let path = base.join("queue").join(format!("{id}.json"));
+            let a = self.hook("PreToolUse", json!({ "tool_name": "Write", "tool_input": { "file_path": path, "content": body } }));
+            std::fs::write(&path, body).unwrap();
+            extra = format!("\nwrite={}", a["hookSpecificOutput"]["permissionDecision"].as_str().unwrap_or("none"));
+            let done = base.join("done").join(format!("{id}.result.json"));
+            let t = Instant::now();
+            while !has("[nowait]") && !done.exists() && t.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if let Ok(b) = std::fs::read(&done) {
+                extra += &format!("\nresult={}", serde_json::from_slice::<Value>(&b).unwrap());
+                self.hook("PostToolUse", json!({ "tool_name": "Read", "tool_input": { "file_path": done } }));
+            }
+        }
         let answer = format!(
-            "echo #{} model={} effort={} lines={} chars={}\n{}",
+            "echo #{} model={} effort={} lines={} chars={}\n{}{extra}",
             self.turn,
             self.model,
             self.effort,
@@ -308,7 +331,7 @@ fn main() {
     // 生入力に切り替えた後で読み始める。Windows では、先に始めた読み取りが行入力のまま残る
     c.keys = read_keys();
     let _ = write!(stdout(), "\x1b[?2004h");
-    c.say(&format!("✻ Mock CLI  session={} resumed={}", c.session, c.resumed));
+    c.say(&format!("✻ Mock CLI  session={} resumed={}{}", c.session, c.resumed, if c.note { " note" } else { "" }));
     c.prompt();
     c.hook("SessionStart", json!({ "source": if c.resumed { "resume" } else { "startup" } }));
     while let Ok(k) = c.keys.recv() {

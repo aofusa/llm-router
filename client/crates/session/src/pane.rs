@@ -21,6 +21,8 @@ pub enum PaneKind {
     Cli,
     /// ログインや設定に使う通常のシェル。依頼文は送らない。
     Login,
+    /// サーバーや REPL などの常駐ジョブ。シェルを挟まず、指定のプログラムを直接動かす。
+    Job,
 }
 
 #[derive(Clone, Debug)]
@@ -102,7 +104,14 @@ impl Pane {
         let size = PtySize { rows: spec.rows, cols: spec.cols, pixel_width: 0, pixel_height: 0 };
         let pair = native_pty_system().openpty(size).context("疑似端末を開けません")?;
         let shell = spec.shell.clone().filter(|s| !s.is_empty()).map(Shell).unwrap_or_else(default_shell);
-        let mut cmd = shell.command(&spec.program);
+        let mut cmd = match (spec.kind, spec.program.split_first()) {
+            (PaneKind::Job, Some((exe, args))) => {
+                let mut c = portable_pty::CommandBuilder::new(exe);
+                c.args(args);
+                c
+            }
+            _ => shell.command(&spec.program),
+        };
         cmd.cwd(&spec.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
@@ -257,6 +266,14 @@ impl Pane {
 
     pub fn write_raw(&self, data: &[u8]) -> Result<()> {
         self.writer.lock().unwrap().send(data.to_vec()).context("端末が閉じています")
+    }
+
+    /// 文字列をそのまま打ち込む(Enter は送らない)。
+    pub fn type_text(&self, s: &str) -> Result<()> {
+        if cfg!(windows) {
+            return self.write_raw(text::conpty_text(&s.replace('\n', "\r")).as_bytes());
+        }
+        self.write_raw(s.as_bytes())
     }
 
     /// 端末タブや attach からの入力。
@@ -436,7 +453,7 @@ impl Drop for Manager {
 }
 
 #[cfg(windows)]
-mod job {
+pub(crate) mod job {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::*;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};

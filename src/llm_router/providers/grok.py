@@ -31,11 +31,11 @@ class GrokAdapter(ProviderAdapter):
             ("--resume" if launch.resume else "--session-id", launch.session_id),
             ("--model", launch.model),
             ("--effort", launch.effort),
-            ("--permission-mode", launch.permission_mode),
+            ("--permission-mode", "" if launch.auto_approve else launch.permission_mode),
         ]
         cmd = self._with_options(self.build_start_command(), options) + [x for d in launch.add_dirs for x in ("--add-dir", d)]
         # 流れた応答も読み取れるよう、代替画面を使わない
-        return [*cmd, "--no-alt-screen", *(["--trust"] if launch.trust_project else [])]
+        return [*cmd, "--no-alt-screen", *(["--trust"] if launch.trust_project else []), *(["--always-approve"] if launch.auto_approve else [])]
 
     def build_login_command(self) -> list[str]:
         base = self.build_start_command()[0]

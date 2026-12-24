@@ -155,7 +155,7 @@ async function main() {
   });
   await step('設定の全項目を開く', async () => {
     const seen = [];
-    for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'look', 'audit', 'about']) {
+    for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'commands', 'look', 'audit', 'about']) {
       showSettings(t);
       await sleep(150);
       check(document.querySelectorAll('#settings [aria-selected=true]').length === 1, '選んだタブが強調されていない');
@@ -163,6 +163,18 @@ async function main() {
     }
     await openConversation(S.id);
     return seen;
+  });
+  await step('ファイル経由のコマンド実行を画面で切り替える', async () => {
+    showSettings('commands');
+    const boxes = () => document.querySelectorAll('#settings input[type=checkbox]');
+    check(boxes().length === 1 && !boxes()[0].checked, '最初からオンになっている');
+    boxes()[0].click();
+    await until('項目', () => boxes().length > 1 && S.settings.commands.enabled);
+    const text = $('#settings').innerText;
+    boxes()[0].click();
+    await until('オフ', () => boxes().length === 1 && !S.settings.commands.enabled);
+    await openConversation(S.id);
+    return text;
   });
   await step('横にはみ出さない', () => {
     check(document.documentElement.scrollWidth <= innerWidth, `${document.documentElement.scrollWidth} > ${innerWidth}`);

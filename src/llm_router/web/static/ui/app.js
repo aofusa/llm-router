@@ -165,7 +165,7 @@ function approvalView(a) {
   return el('section', { class: 'approval', role: 'alertdialog', 'aria-label': '承認' }, el('h3', {}, `${names()[a.provider] ?? a.provider} が操作の許可を求めています`),
     a.tool ? el('p', { class: 'cmd' }, a.tool) : null, input ? el('pre', {}, input) : null, a.question ? el('p', {}, a.question) : null,
     el('div', { class: 'actions' }, a.options.map(([k, label]) => el('button', { onclick: () => choose(k) }, label)),
-      el('button', { class: 'quiet', onclick: () => terminal.open(a.pane_id) }, a.options.length ? '端末で見る' : '端末で答える')));
+      a.pane_id ? el('button', { class: 'quiet', onclick: () => terminal.open(a.pane_id) }, a.options.length ? '端末で見る' : '端末で答える') : null));
 }
 
 function renderMessages() {
@@ -394,7 +394,7 @@ onEvent((e) => {
       if (e.approval.conversation_id === S.id) { renderMessages(); bottom(); }
       break;
     case 'approval_done':
-      S.approvals = S.approvals.filter((a) => (e.approval_id ? a.id !== e.approval_id : a.conversation_id !== e.conversation_id));
+      S.approvals = S.approvals.filter((a) => (e.approval_id ? a.id !== e.approval_id : a.conversation_id !== e.conversation_id || a.id.startsWith('cmd-')));
       if (here) renderMessages();
       break;
     case 'attention':
@@ -402,7 +402,8 @@ onEvent((e) => {
       break;
     case 'turn_done':
       S.running.delete(e.conversation_id);
-      S.approvals = S.approvals.filter((a) => a.conversation_id !== e.conversation_id);
+      // ファイル経由のコマンドの確認は、応答が終わっても残る
+      S.approvals = S.approvals.filter((a) => a.conversation_id !== e.conversation_id || a.id.startsWith('cmd-'));
       if (here) { S.runs = e.runs; S.banner = null; renderBanner(); renderMessages(); renderBusy(); }
       reloadList();
       break;
@@ -414,6 +415,9 @@ onEvent((e) => {
     case 'connectors':
       S.connectors = e.connectors;
       renderPickers();
+      break;
+    case 'conversations':
+      reloadList();
       break;
     case 'settings':
       applySettings(e.settings);

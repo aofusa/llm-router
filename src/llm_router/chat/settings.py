@@ -54,6 +54,23 @@ class ProxySettings(BaseModel):
     no_proxy: str = ""
 
 
+class CommandSettings(BaseModel):
+    """ファイル経由のコマンド実行(FEAT-040)。オフの間は何も動かさず、CLI の起動方法も変えない。"""
+
+    model_config = ConfigDict(extra="ignore")
+    enabled: bool = False
+    # 実行の前に、そのつど確認する
+    approve: bool = False
+    # 実行場所に選べる範囲。空なら作業フォルダの中だけ
+    root: str = ""
+    max_parallel: int = 4
+    # 時間のかかった依頼が終わったら、会話に知らせる
+    notify: bool = True
+    notify_after_sec: int = 15
+    # 作業を任せるサービス。空なら依頼元と別のものを選ぶ
+    task_provider: str = ""
+
+
 class ChatSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
     providers: list[ProviderChoice] = Field(default_factory=list)
@@ -70,6 +87,7 @@ class ChatSettings(BaseModel):
     local_llm: bool = True
     theme: Literal["system", "light", "dark"] = "system"
     send_with_enter: bool = True
+    commands: CommandSettings = Field(default_factory=CommandSettings)
 
     def checked(self) -> ChatSettings:
         """画面から来た値を整える。直せないものは断る。"""
@@ -77,6 +95,10 @@ class ChatSettings(BaseModel):
         s.max_resident = min(max(s.max_resident, 1), 20)
         s.idle_timeout_min = min(max(s.idle_timeout_min, 1), 240)
         s.cooldown_min = min(max(s.cooldown_min, 1), 1440)
+        s.commands.max_parallel = min(max(s.commands.max_parallel, 1), 16)
+        s.commands.notify_after_sec = min(max(s.commands.notify_after_sec, 0), 3600)
+        if s.commands.root and not Path(s.commands.root).is_dir():
+            raise ValueError(f"実行できる場所が見つかりません: {s.commands.root}")
         s.providers = list({p.id: p for p in reversed(s.providers)}.values())[::-1]
         if s.default_cwd and not Path(s.default_cwd).is_dir():
             raise ValueError(f"作業フォルダが見つかりません: {s.default_cwd}")

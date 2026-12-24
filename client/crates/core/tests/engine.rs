@@ -352,3 +352,185 @@ fn silence_times_out_and_hands_over() {
     let m = t.finish(&c);
     assert_eq!((m.status.as_str(), m.provider.as_str()), ("done", "mock-b"));
 }
+
+// ---- ファイル経由のコマンド実行(FEAT-040) ----
+
+impl T {
+    fn commands(&self, change: Value) {
+        let mut s = self.call("settings.get", &json!({})).unwrap();
+        for (k, v) in change.as_object().unwrap() {
+            s["commands"][k] = v.clone();
+        }
+        self.call("settings.set", &json!({ "settings": s })).unwrap();
+    }
+    fn handoff(&self) -> std::path::PathBuf {
+        self.workspace().join(".handoff")
+    }
+    fn commands_on(&self, change: Value) {
+        self.commands(json!({ "enabled": true }));
+        self.commands(change);
+        self.until("受付の開始", || self.handoff().join("GUIDE.md").exists().then_some(()));
+    }
+    fn put(&self, id: &str, kind: &str, fields: Value) {
+        let mut v = fields;
+        (v["id"], v["kind"]) = (id.into(), kind.into());
+        std::fs::write(self.handoff().join("queue").join(format!("{id}.json")), v.to_string()).unwrap();
+    }
+    fn result(&self, id: &str) -> Value {
+        let f = self.handoff().join("done").join(format!("{id}.result.json"));
+        self.until(id, || serde_json::from_slice(&std::fs::read(&f).ok()?).ok())
+    }
+    fn request(&self, id: &str, kind: &str, fields: Value) -> Value {
+        self.put(id, kind, fields);
+        self.result(id)
+    }
+    fn screen_of(&self, c: &str) -> String {
+        let p = self.conversation_panes().into_iter().find(|p| p["conversation_id"] == json!(c)).unwrap();
+        self.panes.get(p["id"].as_str().unwrap()).unwrap().transcript()
+    }
+}
+
+#[test]
+fn commands_are_off_by_default_and_change_nothing() {
+    let t = setup(&[]);
+    assert!(!t.settings().commands.enabled);
+    let c = t.conv();
+    t.ask(&c, "x");
+    assert!(!t.screen_of(&c).contains(" note") && !t.handoff().exists());
+    std::fs::create_dir_all(t.handoff().join("queue")).unwrap();
+    t.put("0001-a", "run", json!({ "script": "touch ran" }));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(t.handoff().join("queue/0001-a.json").exists() && !t.workspace().join("ran").exists() && !t.handoff().join("done").exists());
+    // 別の仕組みのフォルダは、オンにしても使わない
+    t.commands(json!({ "enabled": true }));
+    let e = t.until("知らせ", || t.events.lock().unwrap().iter().find(|e| e["type"] == "commands").cloned());
+    assert!(e["status"]["error"].as_str().unwrap().contains("別の仕組み") && t.handoff().join("queue/0001-a.json").exists());
+}
+
+#[test]
+fn commands_keep_state_and_report_results() {
+    let t = setup(&[]);
+    t.commands_on(json!({}));
+    std::fs::create_dir(t.workspace().join("sub dir")).unwrap();
+    let r = t.request("0001-a", "run", json!({ "script": "echo 日本語; echo err >&2; cd 'sub dir'; export A='x y'\nB=1; exit 3\n" }));
+    assert_eq!((&r["status"], &r["exit_code"], &r["stdout_tail"], &r["stderr_tail"]), (&json!("failed"), &json!(3), &json!("日本語\n"), &json!("err\n")), "{r}");
+    assert!(r["cwd_after"].as_str().unwrap().ends_with("/sub dir"), "{r}");
+    let r = t.request("0002-b", "run", json!({ "script": "echo \"$A|$B|${PWD##*/}|$CCWORK_REQUEST_ID\"" }));
+    assert_eq!(r["stdout_tail"], "x y||sub dir|0002-b\n", "{r}");
+    assert_eq!(std::fs::read_dir(t.handoff().join("active")).unwrap().count(), 0);
+    assert_eq!(t.request("0003-c", "run", json!({ "script": "pwd", "cwd": ".." }))["status"], "rejected");
+    assert_eq!(t.request("0004-d", "reset-shell", json!({}))["status"], "done");
+    let r = t.request("0005-e", "run", json!({ "script": "echo \"[$A]${PWD##*/}\"" }));
+    assert_eq!(r["stdout_tail"], "[]workspace\n", "{r}");
+    let r = t.request("0006-f", "run", json!({ "script": "echo 途中; sleep 60 & wait", "timeout_sec": 1 }));
+    assert_eq!((&r["status"], &r["exit_code"], &r["stdout_tail"]), (&json!("timeout"), &json!(124), &json!("途中\n")), "{r}");
+    std::fs::write(t.handoff().join("queue/0007-g.json"), "{").unwrap();
+    assert!(t.result("0007-g")["summary"].as_str().unwrap().contains("invalid JSON"));
+    if cfg!(windows) {
+        let r = t.request("0008-h", "run", json!({ "shell": "powershell", "script": "Set-Location 'sub dir'\nWrite-Output 日本語\ncmd /c exit 5" }));
+        assert_eq!((&r["exit_code"], r["stdout_tail"].as_str().unwrap().trim()), (&json!(5), "日本語"), "{r}");
+        let r = t.request("0009-i", "run", json!({ "shell": "powershell", "script": "(Get-Location).Path" }));
+        assert!(r["stdout_tail"].as_str().unwrap().trim().ends_with("\\sub dir"), "{r}");
+    } else {
+        assert_eq!(t.request("0008-h", "run", json!({ "shell": "powershell", "script": "ls" }))["status"], "rejected");
+    }
+}
+
+#[test]
+fn commands_keep_order_run_in_parallel_and_stop() {
+    let t = setup(&[]);
+    t.commands_on(json!({}));
+    let order = t.workspace().join("order");
+    t.put("0001-a", "run", json!({ "script": "sleep 1.5; echo a >> order" }));
+    t.put("0002-b", "run", json!({ "script": "echo b >> order" }));
+    t.put("0003-c", "jobs", json!({}));
+    t.result("0003-c");
+    assert!(!order.exists());
+    t.result("0002-b");
+    assert_eq!(std::fs::read_to_string(&order).unwrap(), "a\nb\n");
+    for (a, b) in [("4", "5"), ("5", "4")] {
+        t.put(&format!("000{a}-p"), "run", json!({ "script": format!("touch m{a}; until [ -e m{b} ]; do sleep 0.05; done"), "parallel": true, "timeout_sec": 15 }));
+    }
+    assert_eq!((&t.result("0004-p")["status"], &t.result("0005-p")["status"]), (&json!("done"), &json!("done")));
+    // オフにすると、裏で動かしたものも含めて止める
+    t.put("0006-s", "run", json!({ "script": "touch started; while true; do date > alive; sleep 0.1; done & wait" }));
+    t.until("開始", || t.workspace().join("alive").exists().then_some(()));
+    t.commands(json!({ "enabled": false }));
+    assert_eq!(t.result("0006-s")["status"], "error");
+    std::thread::sleep(Duration::from_millis(500));
+    let at = || std::fs::metadata(t.workspace().join("alive")).unwrap().modified().unwrap();
+    let before = at();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(before, at(), "止まっていない");
+}
+
+#[test]
+fn commands_run_jobs_in_panes() {
+    let t = setup(&[]);
+    t.commands_on(json!({}));
+    let out = |v: &Value| v["stdout_tail"].as_str().unwrap().to_string();
+    assert_eq!(out(&t.request("0001-a", "jobs", json!({}))), "no jobs");
+    let r = t.request("0002-b", "job", json!({ "name": "cat", "script": "echo 起動; while read -r x; do echo \"got $x\"; [ \"$x\" = end ] && exit 4; done" }));
+    assert!(r["status"] == "done" && out(&r).contains("起動"), "{r}");
+    assert_eq!(t.request("0003-c", "job", json!({ "name": "cat", "script": "ls" }))["status"], "failed");
+    let r = t.request("0004-d", "keys", json!({ "name": "cat", "text": "hello", "enter": true }));
+    assert!(out(&r).contains("got hello"), "{r}");
+    assert!(out(&t.request("0005-e", "jobs", json!({}))).contains("cat\trunning"));
+    t.request("0006-f", "keys", json!({ "name": "cat", "text": "end", "enter": true }));
+    let r = t.request("0007-g", "screen", json!({ "name": "cat", "lines": 6 }));
+    assert!(out(&r).contains("[job cat exited with code 4]") && out(&r).contains("got hello"), "{r}");
+    assert!(out(&t.request("0008-h", "jobs", json!({}))).contains("exited(4)"));
+    assert!(out(&t.request("0009-i", "kill", json!({ "name": "cat" }))).contains("got end"));
+    assert!(out(&t.request("0010-j", "kill", json!({ "name": "cat" }))).contains("was not running"));
+    t.request("0011-k", "job", json!({ "name": "loop", "script": "echo ready; sleep 600" }));
+    let r = t.request("0012-l", "keys", json!({ "name": "loop", "keys": ["C-c"], "wait_ms": 2000 }));
+    assert!(out(&r).contains("[job loop exited with code"), "{r}");
+    t.request("0013-m", "job", json!({ "name": "other", "script": "sleep 600" }));
+    t.commands(json!({ "enabled": false }));
+    t.until("ジョブの終了", || t.panes.list().iter().all(|p| !p.id.starts_with("job-")).then_some(()));
+}
+
+#[test]
+fn commands_belong_to_conversations_and_long_ones_are_told() {
+    let t = setup(&[]);
+    t.commands_on(json!({ "notify_after_sec": 1 }));
+    let (a, b) = (t.conv(), t.conv());
+    let ask = |c: &str, tag: &str, id: &str, script: &str| t.ask(c, &format!("{tag}[request] {}", json!({ "id": id, "kind": "run", "script": script }))).content;
+    let m = ask(&a, "", "0001-a", "export WHO=a; echo ok");
+    assert!(m.contains("write=allow") && m.contains("\"status\":\"done\"") && t.screen_of(&a).contains(" note"), "{m}");
+    assert!(ask(&b, "", "0002-b", "echo \"[$WHO]\"").contains("[]"));
+    assert!(ask(&a, "", "0003-c", "echo \"[$WHO]\"").contains("[a]"));
+    ask(&b, "", "0004-d", "sleep 1.5");
+    ask(&a, "[nowait] ", "0005-e", "sleep 1.5; exit 7");
+    let told = |c: &str| t.store.messages(c).unwrap().into_iter().find(|m| m.role == "user" && m.content.starts_with("[dispatch]"));
+    let m = t.until("知らせ", || told(&a));
+    assert_eq!(m.content, "[dispatch] 0005-e finished: status=failed exit=7. Read .handoff/done/0005-e.result.json and continue.");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(told(&b).is_none(), "読み終えた結果を知らせた");
+}
+
+#[test]
+fn commands_can_wait_for_the_user_and_be_delegated() {
+    let t = setup(&[]);
+    t.commands_on(json!({ "approve": true }));
+    let c = t.conv();
+    t.ask(&c, "x");
+    for (id, key, status, ran) in [("0001-a", "1", "done", true), ("0002-b", "2", "rejected", false)] {
+        t.put(id, "run", json!({ "script": format!("touch {id}") }));
+        let a = t.until("承認", || t.approvals().pop());
+        assert_eq!((a.conversation_id.as_str(), &a.input["script"]), (c.as_str(), &json!(format!("touch {id}"))));
+        assert!(!t.workspace().join(id).exists());
+        assert!(t.call("chat.approve", &json!({ "conversation_id": c, "approval_id": a.id, "key": "3" })).is_err());
+        t.call("chat.approve", &json!({ "conversation_id": c, "approval_id": a.id, "key": key })).unwrap();
+        assert_eq!(t.result(id)["status"], status);
+        assert_eq!(t.workspace().join(id).exists(), ran);
+    }
+    t.commands(json!({ "approve": false }));
+    let r = t.request("0003-c", "task", json!({ "task": "調べて", "timeout_sec": 30 }));
+    assert!(r["status"] == "done" && r["summary"].as_str().unwrap().contains("調べて"), "{r}");
+    let task = t.store.conversations().unwrap().into_iter().find(|c| c.title == "任された作業").unwrap();
+    assert_eq!(task.provider, "mock-b");
+    let m = t.ask(&task.id, &format!("[request] {}", json!({ "id": "0004-d", "kind": "task", "task": "y" })));
+    assert!(m.content.contains("cannot delegate further"), "{}", m.content);
+    assert_eq!(t.request("0005-e", "task", json!({ "task": "[limit:mock-b] だめ", "timeout_sec": 30 }))["status"], "failed");
+}

@@ -27,6 +27,16 @@ app-connector config set providers.claude.model=opus priority=grok,claude
 
 全コマンドと終了コードは `app-connector --help` に出る。承認は自動では行わない。AI エージェントから使うときは、承認の内容を利用者に見せ、選んでもらってから `approve` を実行する。
 
+### ファイル経由でコマンドを実行する(既定オフ)
+コマンドを直接実行できない CLI のために、作業フォルダの `.handoff` に書かれた依頼をアプリが代わりに実行する。設定の「コマンド実行」か、次のコマンドで切り替える。
+
+```bash
+app-connector config set commands.enabled=true     # 使う(false で止める)
+app-connector config set commands.approve=true     # 実行の前に、そのつど確認する
+```
+
+オンにすると、依頼されたコマンドは確認なしで実行される。Windows の bash には Git for Windows を使う。
+
 ## ビルド
 コマンドは `client/` で実行する。画面は `../src/llm_router/web/static/ui/` を使うため、リポジトリ全体が必要。
 

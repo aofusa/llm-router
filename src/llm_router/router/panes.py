@@ -111,6 +111,8 @@ class PaneManager:
         self.residents: dict[str, Resident] = {}
         self.on_terminal: Callable[[Resident, HookEvent], None] = lambda _r, _e: None
         self.on_change: Callable[[str], None] = lambda _owner: None
+        # ファイル経由の依頼の書き込みなら True(確認なしで許可する)
+        self.on_request_file: Callable[[Resident, HookEvent], bool] = lambda _r, _e: False
         self._state = state_dir.resolve()
         self._secret = secrets.token_bytes(32)
         self._assign: dict[str, asyncio.Lock] = {}
@@ -155,7 +157,7 @@ class PaneManager:
     @staticmethod
     def key(adapter: ProviderAdapter, launch: Launch, cwd: str, env: dict[str, str]) -> tuple[Any, ...]:
         """起動条件。これが変わったら CLI を起動し直す。"""
-        return (*adapter.build_start_command(), launch.model, launch.effort, launch.permission_mode, cwd, *sorted(env.items()))
+        return (*adapter.build_start_command(), launch.model, launch.effort, launch.permission_mode, launch.note, launch.auto_approve, cwd, *sorted(env.items()))
 
     async def launch(
         self, place: Place, provider: str, adapter: ProviderAdapter, launch: Launch, cwd: str, env: dict[str, str],
@@ -503,6 +505,14 @@ class PaneManager:
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "ask",
                     "permissionDecisionReason": "外部サービスへの書き込みには利用者の承認が必要です",
+                }
+            }
+        if r.gate and self.on_request_file(r, ev):
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "permissionDecisionReason": "ファイル経由のコマンド実行が設定で有効です",
                 }
             }
         return None

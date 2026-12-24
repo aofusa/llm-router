@@ -69,6 +69,13 @@ CLI を対話画面のまま常駐させ、tty(PTY または tmux)から入力�
   - ネットワークは分けない。サーバと同じ端末で動くほかのサービスには、CLI からつなげる。
 - サーバのブラウザは使えないため、`grok login --device-auth` や `claude mcp login --no-browser` のような、URL やコードを表示する方法を使う。
 
+## ファイル経由のコマンド実行(既定オフ)
+`chat/dispatch.py` が [デスクトップアプリと同じ仕組み](client/architecture.md)を提供する(FEAT-040)。違いは次の点。
+
+- アカウント機能が有効なサーバでは使えない。実行がサーバ側で行われ、利用者ごとの隔離の外に出てしまうため。設定の欄も出さない。
+- 使えるシェルは bash だけ。サーバ自身の秘密(`ROUTER_API_TOKEN` など)はコマンドに渡さない。
+- Grok にはフックがないので、Grok が書いた依頼は、最後に使った会話のものとみなす。
+
 ## 画面と API
 - 画面の原本は `src/llm_router/web/static/ui/` で、デスクトップアプリ(`client/`)も同じものを使う。通信は `POST /api/v1/rpc/{操作}` と `GET /api/v1/events`(SSE)。
 - 従来の REST API・MCP・`/dashboard` はサーバ自身の CLI を動かすため、アカウント有効時は `ROUTER_API_TOKEN` でだけ使える。

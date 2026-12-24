@@ -35,6 +35,7 @@ class ClaudeAdapter(ProviderAdapter):
             ("--effort", launch.effort),
             ("--permission-mode", launch.permission_mode),
             ("--settings", launch.settings_file),
+            ("--append-system-prompt", launch.note),
         ]
         return self._with_options(self.build_start_command(), options) + [x for d in launch.add_dirs for x in ("--add-dir", d)]
 

@@ -64,6 +64,7 @@ impl Engine {
                 "running": self.turns.lock().unwrap().keys().collect::<Vec<_>>(),
                 "approvals": self.approvals(),
                 "workspace": self.workspace(),
+                "commands": self.command_status(),
                 "proxy_password_set": self.opts.secrets.get().is_some(),
             }),
             "conversations.list" => json!(self.store.conversations()?),
