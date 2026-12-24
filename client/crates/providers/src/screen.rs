@@ -23,8 +23,8 @@ fn is_rule(l: &str) -> bool {
 }
 
 pub(crate) fn state(kind: Kind, text: &str) -> ScreenState {
-    static TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(trust this (folder|workspace|directory)|trust the (files|contents)|do you trust|choose the text style that looks best)").unwrap());
-    static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in|approve in your browser to finish signing in)").unwrap());
+    static TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(trust this (folder|workspace|directory|repository)|trust the (files|contents)|do you trust|choose the text style that looks best)").unwrap());
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in|choose a sign-in method|approve in your browser to finish signing in)").unwrap());
     static BUSY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)((esc|ctrl\+c) to (interrupt|cancel|stop)|Starting session)").unwrap());
     let lines: Vec<&str> = text.lines().collect();
     if TRUST.is_match(text) {
@@ -146,6 +146,10 @@ mod tests {
     fn first_run_screens_need_the_user() {
         let theme = " Let's get started.\n Choose the text style that looks best with your terminal\n ❯ ✔ Auto (match terminal)\n     Dark mode";
         assert_eq!(state(Kind::Claude, theme), ScreenState::Trust);
+        let trust = " Trust this repository?\n C:/work\n Files here can run code without asking.\n ❯ No, exit\n   Yes, I trust this repository\n enter to confirm · esc to cancel";
+        assert_eq!(state(Kind::Claude, trust), ScreenState::Trust);
+        let method = "  Choose a sign-in method\n  ► Sign in with Grok Build\n    Use a Cursor or xAI API key\n  Select ↑/↓ | Continue Enter | Quit Ctrl+q";
+        assert_eq!(state(Kind::Grok, method), ScreenState::Login);
         let approve = "  Approve in your browser to finish signing in.\n  AAAA-BBBB\n  Waiting for approval…";
         assert_eq!(state(Kind::Grok, approve), ScreenState::Login);
     }
