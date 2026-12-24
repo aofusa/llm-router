@@ -23,6 +23,10 @@ pub enum Request {
     Hook { pane: String, provider: String, payload: Value },
     Attach { pane: String, rows: u16, cols: u16 },
     Resize { pane: String, rows: u16, cols: u16 },
+    /// 画面と同じ操作を呼ぶ。
+    Rpc { name: String, args: Value },
+    /// 窓なしの本体を終える。
+    Quit,
 }
 
 #[derive(Serialize, Deserialize)]

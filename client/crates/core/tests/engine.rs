@@ -56,6 +56,7 @@ fn setup(env: &[(&str, &str)]) -> T {
         judge: None,
         secrets: Arc::new(NoSecret),
         path: None,
+        window: true,
         extra_env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
     })
     .unwrap();

@@ -9,7 +9,42 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+/// 別の端末のコマンドから呼べる操作。右は、変更として記録するか。
+const CLI_OPS: &[(&str, bool)] = &[
+    ("bootstrap", false),
+    ("conversations.list", false),
+    ("conversations.search", false),
+    ("conversations.get", false),
+    ("conversations.create", false),
+    ("conversations.update", false),
+    ("attachments.add", false),
+    ("chat.state", false),
+    ("chat.send", false),
+    ("chat.retry", true),
+    ("chat.stop", false),
+    ("chat.approve", true),
+    ("settings.get", false),
+    ("settings.set", true),
+    ("proxy.password", true),
+    ("mcp.add", true),
+    ("mcp.remove", true),
+    ("providers.refresh", false),
+    ("providers.reset", false),
+    ("providers.login", true),
+    ("panes.close", false),
+];
+
 impl Engine {
+    pub fn call_from_cli(self: &Arc<Self>, name: &str, a: &Value) -> Result<Value> {
+        let (_, record) = CLI_OPS.iter().find(|(n, _)| *n == name).with_context(|| format!("この操作はコマンドからは使えません: {name}"))?;
+        let v = self.call(name, a)?;
+        if *record {
+            // 引数にはパスワードが入りうるので、名前だけを残す
+            self.store.audit(a["conversation_id"].as_str().unwrap_or_default(), "", "cli", name)?;
+        }
+        Ok(v)
+    }
+
     pub fn call(self: &Arc<Self>, name: &str, a: &Value) -> Result<Value> {
         let s = |k: &str| a[k].as_str().unwrap_or_default();
         let need = |k: &str| a[k].as_str().filter(|v| !v.is_empty()).with_context(|| format!("{k} がありません"));
@@ -99,6 +134,19 @@ impl Engine {
             "chat.retry" => {
                 self.retry(need("message_id")?, options())?;
                 Value::Null
+            }
+            // 待つ側が何度も聞くので、会話全体は返さない
+            "chat.state" => {
+                let id = need("conversation_id")?;
+                let turn = self.turns.lock().unwrap().get(id).cloned();
+                let last = self.store.messages(id)?.into_iter().rfind(|m| m.role == "assistant" && m.source == "chat");
+                json!({
+                    "running": turn.is_some(),
+                    "message": last,
+                    "runs": self.store.runs(id)?.into_iter().filter(|r| last.as_ref().is_some_and(|m| m.id == r.message_id)).collect::<Vec<_>>(),
+                    "approval": self.approvals().into_iter().find(|x| x.conversation_id == id),
+                    "attention": turn.and_then(|t| t.attention.lock().unwrap().clone()),
+                })
             }
             "chat.stop" => {
                 self.stop_turn(need("conversation_id")?);
