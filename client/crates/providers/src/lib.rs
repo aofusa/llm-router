@@ -134,6 +134,14 @@ impl Adapter {
         a
     }
 
+    /// 画面から回答を読み取りやすくするための環境変数。
+    pub fn env(&self) -> &'static [(&'static str, &'static str)] {
+        match self.kind {
+            Kind::Grok => &[("GROK_TIMESTAMPS", "off")],
+            _ => &[],
+        }
+    }
+
     pub fn interrupt_key(&self) -> &'static [u8] {
         match self.kind {
             Kind::Grok => b"\x03",
