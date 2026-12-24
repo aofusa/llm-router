@@ -316,7 +316,8 @@ impl Pane {
         // Windows では ConPTY が貼り付けモードの通知を隠すことがあるため、常に貼り付けとして送る
         let bracketed = cfg!(windows) || self.state.lock().unwrap().parser.screen().bracketed_paste();
         let body = if bracketed {
-            format!("\x1b[200~{}\x1b[201~", clean.replace('\n', "\r"))
+            let body = clean.replace('\n', "\r");
+            format!("\x1b[200~{}\x1b[201~", if cfg!(windows) { text::conpty_text(&body) } else { body })
         } else {
             clean.to_string() // 改行は LF(Ctrl+J)のまま送る
         };

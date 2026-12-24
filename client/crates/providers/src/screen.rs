@@ -23,7 +23,7 @@ fn is_rule(l: &str) -> bool {
 }
 
 pub(crate) fn state(kind: Kind, text: &str) -> ScreenState {
-    static TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(trust this (folder|workspace|directory|repository)|trust the (files|contents)|do you trust|choose the text style that looks best)").unwrap());
+    static TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(trust this (folder|workspace|directory|repository)|trust the (files|contents)|do you trust|directory you created or one you trust|choose the text style that looks best)").unwrap());
     static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(select login method|paste code here|sign in to (grok|continue)|log in to (grok|continue)|choose how to (log|sign) in|choose a sign-in method|approve in your browser to finish signing in)").unwrap());
     static BUSY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)((esc|ctrl\+c) to (interrupt|cancel|stop)|Starting session)").unwrap());
     let lines: Vec<&str> = text.lines().collect();
@@ -109,8 +109,10 @@ pub fn extract_answer(kind: Kind, transcript: &str, prompt: &str) -> String {
     let Some(start) = lines[..end].iter().rposition(|l| marker(l) && (squash(l).contains(&head) || l.contains("[Pasted"))).map(|i| i + 1) else {
         return String::new();
     };
+    if kind == Kind::Grok {
+        return grok_answer(&lines[start.min(end)..end]);
+    }
     let bullets: &[char] = match kind {
-        Kind::Grok => &['●', '•', '◆'],
         _ => &['⏺', '●'],
     };
     let body = &lines[start.min(end)..end];
@@ -125,6 +127,19 @@ pub fn extract_answer(kind: Kind, transcript: &str, prompt: &str) -> String {
         })
         .collect();
     out.join("\n").trim().to_string()
+}
+
+/// Grok は回答に印を付けない。考えた時間の行から、所要時間の行までを回答とみなす。
+fn grok_answer(body: &[&str]) -> String {
+    static THOUGHT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[♦◆]\s*(Thought for|Thinking)").unwrap());
+    static WORKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Worked for [\dhms. ]+$").unwrap());
+    let end = body.iter().rposition(|l| WORKED.is_match(l)).unwrap_or(body.len());
+    let body = &body[..end];
+    // 依頼の折り返しや続きの行を飛ばす。印がなければ最初の空行までを依頼とみなす
+    let from = body.iter().position(|l| THOUGHT.is_match(l)).or_else(|| body.iter().position(|l| l.trim().is_empty())).unwrap_or(body.len());
+    let kept: Vec<&str> = body[from..].iter().filter(|l| !THOUGHT.is_match(l)).map(|l| l.trim_end()).collect();
+    let indent = kept.iter().filter(|l| !l.is_empty()).map(|l| l.len() - l.trim_start_matches(' ').len()).min().unwrap_or(0);
+    kept.iter().map(|l| l.get(indent..).unwrap_or_default()).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 #[cfg(test)]
@@ -148,6 +163,8 @@ mod tests {
         assert_eq!(state(Kind::Claude, theme), ScreenState::Trust);
         let trust = " Trust this repository?\n C:/work\n Files here can run code without asking.\n ❯ No, exit\n   Yes, I trust this repository\n enter to confirm · esc to cancel";
         assert_eq!(state(Kind::Claude, trust), ScreenState::Trust);
+        let add = " Adding a new directory:\n C:/work/attachments\n This session hasn't worked here before. Is this a directory you created or one you trust?\n ❯ No, start without it\n   Yes, add it";
+        assert_eq!(state(Kind::Claude, add), ScreenState::Trust);
         let method = "  Choose a sign-in method\n  ► Sign in with Grok Build\n    Use a Cursor or xAI API key\n  Select ↑/↓ | Continue Enter | Quit Ctrl+q";
         assert_eq!(state(Kind::Grok, method), ScreenState::Login);
         let approve = "  Approve in your browser to finish signing in.\n  AAAA-BBBB\n  Waiting for approval…";
@@ -159,6 +176,15 @@ mod tests {
         let s = "    ┌──────────────────────────────┐\n    │ >                            │\n    └── Grok 4.7 (high) · always-approve ─┘";
         assert_eq!(state(Kind::Grok, s), ScreenState::Ready);
         assert_eq!(state(Kind::Grok, &format!(" \\ Starting session… 6.0s\n{s}")), ScreenState::Busy);
+    }
+
+    #[test]
+    fn grok_answer_without_decorations() {
+        let s = "     > 日本語で答えてください。最後に 17×23 の答え\n       を書いてください。\n\n     ♦ Thought for 2.6s\n\n     はい\n       - 391\n\n     Worked for 6.6s\n     Agent messages are off.\n  ┌──────────────┐\n  │ >            │\n  └── Grok 4.7 (high) ─┘";
+        assert_eq!(extract_answer(Kind::Grok, s, "日本語で答えてください。最後に 17×23 の答えを書いてください。"), "はい\n  - 391");
+        // まだ考えている間は、依頼の続きを回答にしない
+        let s = "     > 日本語で答えてください。最後に\n       を書いてください。";
+        assert_eq!(extract_answer(Kind::Grok, s, "日本語で答えてください。最後にを書いてください。"), "");
     }
 
     #[test]

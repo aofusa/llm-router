@@ -127,6 +127,9 @@ fn keeps_context_per_conversation_and_switches_model() {
     let screen = t.panes.get(pane["id"].as_str().unwrap()).unwrap().transcript();
     assert!(screen.contains(&format!("session={sid} resumed=true")), "{screen}");
     assert_eq!(t.store.conversation(&a).unwrap().title, "最初");
+    // 作業フォルダが、親とは別の git のルートとして扱われる
+    let o = std::process::Command::new("git").arg("-C").arg(t.workspace()).args(["rev-parse", "--show-toplevel"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).trim().ends_with("/workspace"), "{o:?}");
 }
 
 #[test]
@@ -315,6 +318,24 @@ fn attachments_are_checked_and_paths_survive() {
     assert!(m.content.contains(&format!("\"{}\"", a["path"].as_str().unwrap())), "{}", m.content);
     t.call("conversations.delete", &json!({ "id": c })).unwrap();
     assert!(!std::path::Path::new(a["path"].as_str().unwrap()).exists());
+}
+
+#[test]
+fn attachment_folder_is_passed_only_when_needed() {
+    let t = setup(&[]);
+    let dir = std::env::temp_dir().join(format!("w{}", &ac_core::new_id()[..6]));
+    std::fs::create_dir_all(&dir).unwrap();
+    let c = t.call("conversations.create", &json!({ "cwd": dir })).unwrap()["id"].as_str().unwrap().to_string();
+    let passed = || {
+        let id = t.conversation_panes().into_iter().find(|p| p["conversation_id"] == json!(c) && p["alive"] == true).unwrap()["id"].as_str().unwrap().to_string();
+        t.panes.get(&id).unwrap().spec().program.contains(&"--add-dir".to_string())
+    };
+    t.ask(&c, "添付なし");
+    assert!(!passed());
+    let a = t.call("attachments.add", &json!({ "conversation_id": c, "name": "a.txt", "data": "YQ==" })).unwrap();
+    t.call("chat.send", &json!({ "conversation_id": c, "text": "添付あり", "attachments": [a["id"]] })).unwrap();
+    assert_eq!(t.finish(&c).status, "done");
+    assert!(passed());
 }
 
 /// 1 分かかるので分けて実行する。

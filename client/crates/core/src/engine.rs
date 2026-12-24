@@ -159,6 +159,7 @@ impl Engine {
         });
         std::fs::create_dir_all(e.attachments_dir())?;
         ac_session::ipc::write_private(&e.hook_file(), &serde_json::to_vec_pretty(&hook_settings(&e.opts.hook_exe))?)?;
+        e.make_workspace_root()?;
         e.install_workspace_hooks()?;
         ipc::serve(&e.opts.data_dir, Arc::new(Gate(Arc::downgrade(&e))))?;
         e.prune_history();
@@ -173,6 +174,21 @@ impl Engine {
     }
     fn hook_file(&self) -> PathBuf {
         self.opts.data_dir.join("cli-hooks.json")
+    }
+
+    /// アプリ専用フォルダを、それだけで独立した git のルートにする(中身は空)。
+    /// 親が別の持ち主のリポジトリだと Grok がフックを読み込まず、Claude の信頼の確認も親全体が対象になるため。
+    fn make_workspace_root(&self) -> Result<()> {
+        let git = self.workspace().join(".git");
+        if git.exists() {
+            return Ok(());
+        }
+        for d in ["objects", "refs/heads"] {
+            std::fs::create_dir_all(git.join(d))?;
+        }
+        std::fs::write(git.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n")?;
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n")?;
+        Ok(())
     }
 
     /// Grok は起動引数でフックを渡せないので、アプリ専用フォルダのプロジェクト設定として置く。
@@ -354,6 +370,7 @@ impl Engine {
         if kind == PaneKind::Cli {
             env.push(("APP_CONNECTOR_PANE".into(), id.into()));
             env.push(("APP_CONNECTOR_PROVIDER".into(), provider.into()));
+            env.extend(Adapter::new(provider).iter().flat_map(|a| a.env()).map(|(k, v)| (k.to_string(), v.to_string())));
         }
         PaneSpec { id: id.into(), title: title.into(), provider: provider.into(), kind, program, cwd, env, rows: 40, cols: 120, shell: Some(self.settings().shell) }
     }
@@ -367,11 +384,21 @@ impl Engine {
         }
     }
 
+    /// 作業フォルダの外から読ませるフォルダ。Claude が追加のたびに確認を求めるので、添付のある会話だけに渡す。
+    fn add_dirs(&self, conv: Option<&Conversation>, cwd: &Path) -> Vec<String> {
+        let attached = conv.is_some_and(|c| self.store.attachments(&c.id).is_ok_and(|a| !a.is_empty()));
+        if attached && cwd != self.workspace() {
+            vec![self.attachments_dir().to_string_lossy().into()]
+        } else {
+            vec![]
+        }
+    }
+
     /// 起動条件。これが変わったら CLI を起動し直す。
-    fn launch_key(&self, command: &str, model: &str, effort: &str, cwd: &Path) -> String {
+    fn launch_key(&self, command: &str, model: &str, effort: &str, cwd: &Path, add_dirs: &[String]) -> String {
         let s = self.settings();
         let proxy_on = self.relay.upstream().is_some();
-        format!("{command}|{model}|{effort}|{}|{}|{}|{proxy_on}|{}", cwd.display(), s.permission_mode, s.shell, s.proxy.no_proxy)
+        format!("{command}|{model}|{effort}|{}|{add_dirs:?}|{}|{}|{proxy_on}|{}", cwd.display(), s.permission_mode, s.shell, s.proxy.no_proxy)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -388,10 +415,10 @@ impl Engine {
             resume,
             permission_mode: self.settings().permission_mode,
             settings_file: Some(self.hook_file().to_string_lossy().into()),
-            add_dirs: if own { vec![] } else { vec![self.attachments_dir().to_string_lossy().into()] },
+            add_dirs: self.add_dirs(conv, &cwd),
             trust_project: own,
         };
-        let key = self.launch_key(command, model, effort, &cwd);
+        let key = self.launch_key(command, model, effort, &cwd, &l.add_dirs);
         let id = format!("{}-{}", a.id, &new_id()[..8]);
         let title = conv.map_or("待機中".to_string(), |c| c.title.clone());
         let pane = self.panes.start(self.spec(&id, &title, &a.id, PaneKind::Cli, a.args(&l), cwd))?;
@@ -472,7 +499,7 @@ impl Engine {
         let _g = self.assign.lock().unwrap();
         let command = self.command_of(&a.id)?;
         let cwd = self.cwd_of(Some(conv));
-        let key = self.launch_key(&command, model, effort, &cwd);
+        let key = self.launch_key(&command, model, effort, &cwd, &self.add_dirs(Some(conv), &cwd));
         let find = |f: &dyn Fn(&Resident) -> bool| self.residents.lock().unwrap().iter().find(|(_, r)| r.provider == a.id && f(r)).map(|(k, r)| (k.clone(), r.clone()));
         if let Some((id, r)) = find(&|r| r.conversation.as_deref() == Some(&conv.id)) {
             if r.pane.is_alive() && r.key == key {

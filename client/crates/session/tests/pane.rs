@@ -55,9 +55,12 @@ fn multiline_japanese_and_long_prompts_arrive_intact() {
     p.submit(text).unwrap();
     let want = format!("lines=4 chars={}", text.chars().count());
     wait(&p, "応答", |s| s.contains("echo #1") && s.contains(&want));
+    let marks = "3×4÷2 “引用” ± ° § é … — → ① 😀 終わり";
+    p.submit(marks).unwrap();
+    wait(&p, "記号", |s| s.contains("echo #2") && s.contains(&format!("chars={}", marks.chars().count())) && s.contains("3×4÷2 “引用” ± ° § é"));
     let long = (0..300).map(|i| format!("行{i} 0123456789 日本語")).collect::<Vec<_>>().join("\n");
     p.submit(&long).unwrap();
-    let want = format!("echo #2 model=default effort=default lines=300 chars={}", long.chars().count());
+    let want = format!("echo #3 model=default effort=default lines=300 chars={}", long.chars().count());
     wait(&p, "長文の応答", |s| s.contains(&want));
 }
 

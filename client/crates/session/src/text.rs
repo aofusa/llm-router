@@ -10,6 +10,22 @@ pub fn sanitize(input: &str) -> String {
         .collect()
 }
 
+/// Windows の ConPTY は「×」「÷」「“」などを Alt+テンキーの操作に変えて CLI に渡し、それを読めない CLI では文字が消える。
+/// 該当しうる文字は、文字コードを直接伝えるキー入力の形(win32-input-mode)で送る。
+pub fn conpty_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c as u32, 0x80..=0x2E7F | 0xE000..=0xF8FF | 0xFB00..=0xFEFF | 0x10000..) {
+            for u in c.encode_utf16(&mut [0; 2]) {
+                out += &format!("\x1b[0;0;{u};1;0;1_");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// 先頭が `/` `!` などの依頼文は CLI がコマンドやシェル実行として扱うので、前置きを付けて文章にする。
 pub fn guard_leading(input: &str) -> String {
     let trimmed = input.trim_start();
@@ -130,6 +146,12 @@ fn sequence_len(s: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbols_are_sent_as_key_codes() {
+        assert_eq!(conpty_text("3×4 日本語、ｱ！\n"), "3\x1b[0;0;215;1;0;1_4 日本語、ｱ！\n");
+        assert_eq!(conpty_text("😀"), "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_");
+    }
 
     #[test]
     fn sanitize_neutralizes_paste_end() {
