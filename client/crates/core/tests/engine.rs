@@ -641,7 +641,13 @@ fn commands_need_approval_after_reading_outside_text() {
     let c = t.conv();
     t.ask(&c, "x");
     assert_eq!(t.request("0001-a", "run", json!({ "script": "echo a" }))["status"], "done");
-    assert_eq!(t.request("0002-b", "service", json!({ "command": "Get-SlackMessage", "args": { "Channel": "C1" } }))["status"], "done");
+    // 読めなかったときは、何も変わらない
+    let read = || json!({ "command": "Get-SlackMessage", "args": { "Channel": "C1" } });
+    t.call("services.token", &json!({ "service": "slack", "token": "xoxp-bad" })).unwrap();
+    assert_eq!(t.request("0011-x", "service", read())["status"], "failed");
+    assert_eq!(t.request("0012-y", "run", json!({ "script": "echo a" }))["status"], "done");
+    t.call("services.token", &json!({ "service": "slack", "token": "xoxp-test" })).unwrap();
+    assert_eq!(t.request("0002-b", "service", read())["status"], "done");
     t.put("0003-c", "run", json!({ "script": "touch ran" }));
     let a = t.until("承認", || t.approvals().pop());
     assert!(a.input["script"] == "touch ran" && !t.workspace().join("ran").exists());

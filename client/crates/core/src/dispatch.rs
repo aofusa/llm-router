@@ -962,14 +962,16 @@ impl Engine {
             }
             // 止められても、送り始めたことが残るようにする
             self.store.audit(conversation, &provider, "external_write", &services::describe(&q.command, &args))?;
-        } else {
-            self.store.audit(conversation, &provider, "service_read", &services::describe(&q.command, &args))?;
         }
         // 送り始めた書き込みは途中で止めない
         let never = AtomicBool::new(false);
         let answer = self.call_service(&q.command, &args, false, if writes { &never } else { cancel })?;
         let (d, note) = match answer {
             Answer::Ok(v) => {
+                // 内容を渡す前に、読んだことを残す(以後のコマンドは確認する)
+                if !writes {
+                    self.store.audit(conversation, &provider, "service_read", &services::describe(&q.command, &args))?;
+                }
                 fs::write(files.at("done", &format!("{}.stdout.txt", q.id)), serde_json::to_vec_pretty(&v)?)?;
                 (done("done", Some(0), ""), "成功".to_string())
             }
