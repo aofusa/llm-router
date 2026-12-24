@@ -78,13 +78,14 @@ FEAT-041 で予定していたサーバ側の連携(`kind: service`、承認、�
 
 - 対象は Linux x86_64 と arm64。`pac` での Copilot Studio の編集は app-connector だけにする。
 - .NET は `libicu` が要る。Docker では引数 `INSTALL_SERVICES=true` のときだけ `dnf` で入れる。直接展開の場合は、足りないことを画面で知らせ、入れるコマンドを示す。サーバは `sudo` を使わない。
-- 道具は `ROUTER_STATE_DIR` の下に置くので、コンテナを作り直しても残る。
+- 動かす場所は EC2 または ECS を想定する。道具は `ROUTER_STATE_DIR` の下に置く。EC2 では残る。ECS では永続ボリュームがないと、タスクを入れ替えるたびに入れ直しになる。
 - トークンは 0600 のファイルに置く。
 - 画面はサーバ以外の端末で開くため、`http://localhost` に戻るサインインは使えない。Microsoft 系はデバイスコード方式にする。組織が条件付きアクセスで止めている場合は使えないので、その旨を示す。
 - アカウント機能が有効なサーバでは使えない(FEAT-041 と同じ)。
 - PowerShell も .NET も任意の機能で、入れなければ今までと同じに動く。「外部依存は AL2023 標準パッケージと Python だけ」の方針に、利用者が画面で始めたときだけの例外を加える。
 
 ## 作業予定
+0. [BUG-009](../bugs/BUG-009_stale-status-at-startup.md) を直す(道具の確認の仕方が変わるため、先に行う)
 1. 試作: `dotnet tool` で入れた `pwsh` がフォルダの中だけで動くか(下の「未確認の点」)
 2. 導入表と、app-connector の導入の本体
 3. 画面(確認 → 導入 → ログイン → 接続確認)
@@ -103,6 +104,7 @@ FEAT-041 で予定していたサーバ側の連携(`kind: service`、承認、�
 ## 未確認の点
 - `dotnet tool` で入れた `pwsh` で、`worker.ps1`・PnP.PowerShell・MSAL が ZIP 版と同じに動くか
 - `dotnet` が環境変数で向け直した場所の外に書かないか
+- `pwsh` が起動時に作る空のフォルダ `%LOCALAPPDATA%\Microsoft\PowerShell` を避けられるか(BUG-009)。避けられなければ、連携を使う間だけの例外として利用者に示す
 - AL2023 で PowerShell 7.6 と PnP.PowerShell が動くか(PowerShell の対応 OS の一覧に Amazon Linux はない)
 - 組織の端末管理が、`tools/` に置いた `dotnet.exe` の実行を止めないか
 
