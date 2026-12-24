@@ -12,7 +12,20 @@ Claude Code や Grok Build の公式 CLI をアプリの中で対話画面のま
 普段の端末からも、`app-connector list` で一覧を見て `app-connector attach <名前>` で同じ画面に入れる(離れるときは Ctrl+])。
 
 ### Windows で 1 つのフォルダに収めて使う
-exe を `app-connector.exe` という名前で置き、`packaging/windows-portable/` の 3 つの `.cmd` を同じフォルダに入れて `start.cmd` で起動する。アプリと CLI の設定・履歴・ログイン情報がすべてそのフォルダに入る。普段の CLI とは別にログインが要る。
+exe を `app-connector.exe` という名前で置き、`packaging/windows-portable/` の `.cmd` を同じフォルダに入れて `start.cmd` で起動する。アプリと CLI の設定・履歴・ログイン情報がすべてそのフォルダに入る。普段の CLI とは別にログインが要る。コマンドは `cli.cmd status` のように `cli.cmd` から使う。
+
+### 窓を使わずにコマンドで操作する
+窓を開いたアプリか、`app-connector serve`(窓なし)が動いていれば、別の端末から操作できる。窓版につないだ場合は、送った依頼が画面にも出る。
+
+```bash
+app-connector status                            # サービスの状態
+app-connector ask "この構成を要約して"            # 送って回答を待つ
+app-connector ask --chat last --json < 依頼.txt   # 直前の会話に続ける。標準入力は UTF-8
+app-connector approve <承認ID> <番号>            # 終了コード 4 で返った承認に答える
+app-connector config set providers.claude.model=opus priority=grok,claude
+```
+
+全コマンドと終了コードは `app-connector --help` に出る。承認は自動では行わない。AI エージェントから使うときは、承認の内容を利用者に見せ、選んでもらってから `approve` を実行する。
 
 ## ビルド
 コマンドは `client/` で実行する。画面は `../src/llm_router/web/static/ui/` を使うため、リポジトリ全体が必要。

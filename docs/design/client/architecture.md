@@ -57,7 +57,9 @@ tmux にたとえると、会話がウィンドウ、LLM サービスがペイ�
 ### 接続のしかた
 1. **端末タブ**: アプリ内の端末で、そのまま CLI を操作する。
 2. **外部の端末**: `app-connector list` で一覧を出し、`app-connector attach <名前>` で接続する。`Ctrl+]` で離れてもセッションは続く。
-接続口は Unix ソケット / 名前付きパイプで、同じ OS ユーザーだけが使える。
+3. **コマンド**: `status`・`ask`・`approve`・`config` などで、画面と同じ操作を呼ぶ。`serve` は窓を開かずに本体だけを動かす。1 つのデータを開く本体は、窓版か `serve` のどちらか 1 つに限る。詳しくは [FEAT-039](../../backlogs/features/FEAT-039_cli-mode.md)。
+
+接続口は Unix ソケット / 名前付きパイプで、同じ OS ユーザーだけが使える。コマンドから呼べる操作は `rpc.rs` の `CLI_OPS` に限る。
 
 ## チャットの入出力
 ### 入力
@@ -159,7 +161,7 @@ crates/core/       ルーティング・判定・引き継ぎ・保存(Tauri 非
 crates/session/    管理シェル・仮想端末・tty 入力・接続口
 crates/providers/  CLI ごとの起動・状態確認・ログイン・連携・フック・画面の読み方
 crates/local-llm/  FunctionGemma の展開と推論
-src-tauri/         デスクトップの殻、hook / attach / list の入口
+src-tauri/         デスクトップの殻、hook / attach / list と操作コマンド・serve の入口
 contracts/         イベントと API の JSON Schema、共通の試験データ
 docker/            Windows・macOS・Linux 向けビルド用 Dockerfile
 ```
