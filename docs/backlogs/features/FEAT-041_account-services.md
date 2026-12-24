@@ -148,6 +148,8 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 7. Copilot Studio の編集、続いて会話
 8. llm-router への反映、配布版での確認
 
+導入とログインの画面、llm-router への反映は [FEAT-042](FEAT-042_service-setup.md) で行う。
+
 1〜4 は Microsoft の許可を待たずに進められる。
 
 ## 実装と試作の結果(2026-12-24)
