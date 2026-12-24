@@ -161,9 +161,12 @@ function messageView(m) {
 
 function approvalView(a) {
   const choose = (key) => rpc('chat.approve', { conversation_id: a.conversation_id, approval_id: a.id, key }).catch(fail);
-  const input = a.input && Object.keys(a.input).length ? JSON.stringify(a.input, null, 2) : '';
+  // アプリ自身が求める承認は、本文に別の項目を装う行があっても見分けられるよう、項目ごとの枠に全文を出す
+  const own = a.id.startsWith('cmd-');
+  const fields = Object.entries(a.input ?? {}).sort(([x], [y]) => /^[A-Za-z]/.test(x) - /^[A-Za-z]/.test(y));
+  const input = !fields.length ? null : own ? fields.flatMap(([k, v]) => [el('small', { class: 'dim' }, k), el('pre', {}, typeof v === 'string' ? v : JSON.stringify(v, null, 2))]) : el('pre', {}, JSON.stringify(a.input, null, 2));
   return el('section', { class: 'approval', role: 'alertdialog', 'aria-label': '承認' }, el('h3', {}, `${names()[a.provider] ?? a.provider} が操作の許可を求めています`),
-    a.tool ? el('p', { class: 'cmd' }, a.tool) : null, input ? el('pre', {}, input) : null, a.question ? el('p', {}, a.question) : null,
+    a.tool ? el('p', { class: 'cmd' }, a.tool) : null, input, a.question ? el('p', {}, a.question) : null,
     el('div', { class: 'actions' }, a.options.map(([k, label]) => el('button', { onclick: () => choose(k) }, label)),
       a.pane_id ? el('button', { class: 'quiet', onclick: () => terminal.open(a.pane_id) }, a.options.length ? '端末で見る' : '端末で答える') : null));
 }
