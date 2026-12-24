@@ -55,6 +55,7 @@
 | FEAT-036 | [クライアント] 管理シェルと CLI の常駐 | P0 | REVIEW | FEAT-019 | [FEAT-036_managed-shell.md](features/FEAT-036_managed-shell.md) |
 | FEAT-037 | デスクトップアプリ app-connector のリポジトリ統合 | P1 | DONE | FEAT-015, FEAT-033 | [FEAT-037_integrate-client.md](features/FEAT-037_integrate-client.md) |
 | FEAT-038 | [クライアント] Windows の 1 フォルダ起動と別端末での確認 | P1 | DONE | FEAT-033, FEAT-037 | [FEAT-038_windows-portable.md](features/FEAT-038_windows-portable.md) |
+| FEAT-039 | [クライアント] CLI 専用モード | P1 | REVIEW | FEAT-036, FEAT-038 | [FEAT-039_cli-mode.md](features/FEAT-039_cli-mode.md) |
 
 ---
 
@@ -68,6 +69,7 @@
 | BUG-004 | SSE が途中経過を流さない | 中 | DONE | FEAT-014 | [BUG-004_sse-not-streaming.md](bugs/BUG-004_sse-not-streaming.md) |
 | BUG-005 | [クライアント] ログイン用シェルの入力が PowerShell の履歴に残る | 中 | DONE | FEAT-036 | [BUG-005_powershell-history.md](bugs/BUG-005_powershell-history.md) |
 | BUG-006 | [クライアント] CLI の初回設定とログイン待ちの画面を見分けられない | 中 | REVIEW | FEAT-036 | [BUG-006_first-run-screens.md](bugs/BUG-006_first-run-screens.md) |
+| BUG-007 | [クライアント] 答えた承認がもう一度出る | 中 | DONE | FEAT-036 | [BUG-007_repeated-approval.md](bugs/BUG-007_repeated-approval.md) |
 
 ---
 

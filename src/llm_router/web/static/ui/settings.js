@@ -124,7 +124,7 @@ const views = {
   },
   audit() {
     const body = el('tbody');
-    rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
+    rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更', cli: 'コマンドからの操作' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
     return [el('h2', {}, '操作の記録'), el('p', { class: 'dim' }, '外部サービスへの書き込みと承認の記録です。新しい順に 200 件まで表示します。'), el('table', { class: 'plain' }, body)];
   },
   account() {

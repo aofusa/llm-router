@@ -37,6 +37,8 @@ pub struct EngineOptions {
     pub secrets: Arc<dyn SecretStore>,
     /// CLI を探す PATH。
     pub path: Option<String>,
+    /// 窓があるか。なければ `Show` を断り、`Quit` を受け付ける。
+    pub window: bool,
     /// 試験用に、すべてのペインへ渡す環境変数。
     pub extra_env: Vec<(String, String)>,
 }
@@ -83,6 +85,10 @@ pub(crate) struct Turn {
     stop: AtomicBool,
     hooks: Sender<HookEvent>,
     approval: Mutex<Option<Approval>>,
+    /// 直前に答えた承認。CLI が画面を消すまで、同じ表示を新しい承認と取り違えないために使う。
+    answered: Mutex<Option<(Approval, Instant)>>,
+    /// 端末で利用者の操作を待っている理由とペイン。
+    pub(crate) attention: Mutex<Option<Value>>,
     /// 依頼を CLI に送ったか。それより前に届いた知らせは、利用者が端末から行ったやり取りのもの。
     sent: AtomicBool,
     pub(crate) message_id: String,
@@ -581,6 +587,7 @@ impl Engine {
         }
         pane.write_raw(key.as_bytes())?;
         self.store.audit(conversation, &a.provider, "approval", &format!("{}: {label}", a.tool))?;
+        *turn.answered.lock().unwrap() = Some((a, Instant::now()));
         *slot = None;
         self.emit(json!({ "type": "approval_done", "conversation_id": conversation, "approval_id": approval_id }));
         Ok(())
@@ -622,7 +629,7 @@ impl Engine {
                 bail!("前の依頼に応答中です");
             }
             let reply = self.store.add_message(conversation, "assistant", "", "streaming", "", "", "", "chat")?;
-            let t = Arc::new(Turn { stop: AtomicBool::new(false), hooks: tx, approval: Mutex::default(), sent: AtomicBool::new(false), message_id: reply.id.clone() });
+            let t = Arc::new(Turn { stop: AtomicBool::new(false), hooks: tx, approval: Mutex::default(), answered: Mutex::default(), attention: Mutex::default(), sent: AtomicBool::new(false), message_id: reply.id.clone() });
             turns.insert(conversation.into(), t.clone());
             self.emit(json!({ "type": "message", "message": reply }));
             t
@@ -769,7 +776,8 @@ impl Engine {
         self.store.save_provider_session(conv, provider, &ProviderSession { session_id, turns, last_seq })
     }
 
-    fn attention(&self, conv: &str, pane: &str, text: &str) {
+    fn attention(&self, turn: &Turn, conv: &str, pane: &str, text: &str) {
+        *turn.attention.lock().unwrap() = Some(json!({ "pane_id": pane, "text": text }));
         self.emit(json!({ "type": "attention", "conversation_id": conv, "pane_id": pane, "text": text }));
     }
 
@@ -788,7 +796,7 @@ impl Engine {
             }
             if pane.user_typing() {
                 if !told {
-                    self.attention(conv, pane.id(), "端末で入力中のため、送信を待っています。端末側の入力を送るか消すと続行します。");
+                    self.attention(turn, conv, pane.id(), "端末で入力中のため、送信を待っています。端末側の入力を送るか消すと続行します。");
                     (told, limit) = (true, Duration::from_secs(1800));
                 }
             } else {
@@ -796,7 +804,7 @@ impl Engine {
                     ScreenState::Ready if pane.quiet_for() > Duration::from_millis(250) => return Ok(()),
                     ScreenState::Login => return Err(Outcome::Failed(FailKind::AuthRequired, "ログインが必要です".into())),
                     ScreenState::Trust | ScreenState::Menu if !told => {
-                        self.attention(conv, pane.id(), &format!("{} が確認を求めています。端末タブで内容を確かめて選んでください。", a.title));
+                        self.attention(turn, conv, pane.id(), &format!("{} が確認を求めています。端末タブで内容を確かめて選んでください。", a.title));
                         (told, limit) = (true, Duration::from_secs(1800));
                     }
                     _ => {}
@@ -814,7 +822,9 @@ impl Engine {
         let mut at = Attempt { outcome: Outcome::Stopped, text: String::new(), tools: vec![], wrote: false, sent: false };
         loop {
             turn.sent.store(false, Ordering::SeqCst);
-            if let Err(o) = self.wait_ready(a, &conv.id, pane, turn) {
+            let ready = self.wait_ready(a, &conv.id, pane, turn);
+            *turn.attention.lock().unwrap() = None;
+            if let Err(o) = ready {
                 at.outcome = o;
                 return Ok(at);
             }
@@ -929,6 +939,14 @@ impl Engine {
             self.emit(json!({ "type": "approval_done", "conversation_id": conv.id, "approval_id": cur.id }));
             *slot = None;
         }
+        let mut answered = turn.answered.lock().unwrap();
+        if let (Some((a, at)), Some(s), None) = (answered.as_ref(), &shown, permission.as_ref()) {
+            // 新しい確認の知らせがなく表示も同じなら、答えた画面がまだ消えていないだけ
+            if s.options == a.options && s.question == a.question && at.elapsed() < Duration::from_secs(5) {
+                return;
+            }
+        }
+        *answered = None;
         let waited = permission.as_ref().is_some_and(|(_, _, t)| t.elapsed() > Duration::from_secs(3));
         if shown.is_none() && !waited {
             return;
@@ -1048,6 +1066,16 @@ impl ipc::Handler for Gate {
         let Some(e) = self.0.upgrade() else { return ipc::Response { ok: false, data: "終了しています".into() } };
         let data = match request {
             ipc::Request::Ping => Value::Null,
+            ipc::Request::Show if !e.opts.window => return ipc::Response { ok: false, data: "窓なしで動いています".into() },
+            ipc::Request::Quit if e.opts.window => return ipc::Response { ok: false, data: "窓を開いて動いています。窓を閉じて終えてください".into() },
+            ipc::Request::Quit => {
+                e.emit(json!({ "type": "quit" }));
+                Value::Null
+            }
+            ipc::Request::Rpc { name, args } => match e.call_from_cli(&name, &args) {
+                Ok(v) => v,
+                Err(x) => return ipc::Response { ok: false, data: format!("{x:#}").into() },
+            },
             ipc::Request::Show => {
                 e.emit(json!({ "type": "show" }));
                 Value::Null

@@ -1,16 +1,11 @@
-use ac_core::{Engine, EngineOptions, Judge};
-use ac_local_llm::{Classifier, Label};
-use ac_providers::FailKind;
+use ac_core::Engine;
 use ac_session::ipc::{call, load_endpoint, Request};
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
-
-/// 「制限」「要ログイン」と決めるのに要る、2 位との差。事例集(contracts/eval)で決めた。
-const MARGIN: f32 = 4.0;
 
 struct Smoke(Option<PathBuf>);
 
@@ -63,58 +58,35 @@ fn smoke_report(app: AppHandle, smoke: State<'_, Smoke>, engine: State<'_, Arc<E
     app.exit(0);
 }
 
-/// モデルは初めて必要になったときに読み込む。なければルールだけで動く。
-fn judge() -> Judge {
-    static MODEL: OnceLock<Option<Classifier>> = OnceLock::new();
-    Arc::new(|text| {
-        let c = MODEL.get_or_init(|| Classifier::load(&ac_local_llm::ensure_model(&crate::data_dir()).ok()?).ok()).as_ref()?;
-        let (label, margin) = c.classify(text).ok()?;
-        Some(match label {
-            Label::RateLimited if margin >= MARGIN => FailKind::RateLimited,
-            Label::LoginRequired if margin >= MARGIN => FailKind::AuthRequired,
-            _ => FailKind::Error,
-        })
-    })
-}
-
 pub fn run(smoke: Option<PathBuf>) -> Result<()> {
     #[cfg(windows)]
     detach_console();
     let dir = crate::data_dir();
     std::fs::create_dir_all(&dir).context("データの保存先を作れません")?;
     // 二重起動なら、動いている方を前に出して終わる
-    if load_endpoint(&dir).is_ok_and(|ep| call(&ep, Request::Show).is_ok_and(|r| r.ok)) {
-        return Ok(());
+    match load_endpoint(&dir).and_then(|ep| call(&ep, Request::Show)) {
+        Ok(r) if r.ok => return Ok(()),
+        Ok(_) => {
+            // 同じデータを二重に開くと壊れるので、窓なしの本体があるうちは開かない
+            alert();
+            bail!("窓なしの app-connector が動いています。app-connector serve --stop で終えてから開いてください");
+        }
+        Err(_) => {}
     }
     let handle: Arc<OnceLock<AppHandle>> = Arc::default();
     let sink = handle.clone();
-    let shell = ac_session::default_shell();
-    let engine = Engine::new(EngineOptions {
-        data_dir: dir.clone(),
-        hook_exe: std::env::current_exe()?.to_string_lossy().into_owned(),
-        on_event: Arc::new(move |v| {
-            let Some(app) = sink.get() else { return };
-            if v["type"] == "show" {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.unminimize();
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-                return;
+    let engine = crate::host::open(true, move |v| {
+        let Some(app) = sink.get() else { return };
+        if v["type"] == "show" {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
             }
-            let _ = app.emit("ac", v);
-        }),
-        judge: Some(judge()),
-        secrets: crate::secret::open(),
-        path: ac_session::login_path(&shell),
-        extra_env: vec![],
-    })?;
-    // 初回の展開(約 300 MB)は画面を待たせずに済ませる
-    std::thread::spawn(move || {
-        if ac_local_llm::is_bundled() {
-            let _ = ac_local_llm::ensure_model(&crate::data_dir());
+            return;
         }
-    });
+        let _ = app.emit("ac", v);
+    })?;
     let (e, is_smoke) = (engine.clone(), smoke.is_some());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -184,4 +156,18 @@ fn detach_console() {
             FreeConsole();
         }
     }
+}
+
+fn alert() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION};
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let text = w("窓なしの app-connector が動いています。\nコマンドで app-connector serve --stop を実行してから開いてください。");
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), w("app-connector").as_ptr(), MB_ICONINFORMATION);
+    }
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", "display alert \"窓なしの app-connector が動いています\" message \"app-connector serve --stop を実行してから開いてください。\""])
+        .status();
 }
