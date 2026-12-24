@@ -105,6 +105,7 @@ fn approval_is_returned_and_answered_by_id() {
     let (id, conv) = (s(&v["approval"]["id"]), s(&v["conversation_id"]));
     assert_eq!(v["approval"]["input"]["text"], "hello", "{v}");
     assert_eq!(a.json(&["wait", &conv], "").0, 4);
+    assert!(a.run(&["screen", "mock-a"], "").1.contains("Do you want to proceed?"));
     assert_eq!(a.run(&["approve", "ffffffff-", "1"], "").0, 1);
     assert_eq!(a.run(&["approve", &id, "9"], "").0, 1);
     assert!(a.run(&["approvals"], "").1.contains(&id[..8]));

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
-pub const COMMANDS: &[&str] = &["status", "ask", "wait", "stop", "retry", "chats", "show", "approvals", "approve", "config", "mcp", "login", "close"];
+pub const COMMANDS: &[&str] = &["status", "ask", "wait", "stop", "retry", "chats", "show", "approvals", "approve", "config", "mcp", "login", "screen", "close"];
 
 const FAILED: i32 = 1;
 const USAGE: i32 = 2;
@@ -84,6 +84,10 @@ impl App {
             Ok(r) => failed(r.data.as_str().unwrap_or("失敗しました")),
             Err(e) => Err(Fail(NOT_RUNNING, format!("{e:#}"))),
         }
+    }
+    fn pane(&self, key: &str) -> R<String> {
+        let list = self.rpc("panes.list", json!({}))?;
+        pick("端末", key, list.as_array().into_iter().flatten().map(|p| text(p, "id")))
     }
     /// 会話を ID の先頭か last で選ぶ。
     fn chat(&self, key: &str) -> R<String> {
@@ -252,10 +256,23 @@ fn dispatch(name: &str, args: &[String]) -> R<i32> {
             let [p] = a.exactly("login <サービス>")?;
             opened(&App::connect()?.rpc("providers.login", json!({ "id": p }))?, a.has("--json"))
         }
+        "screen" => {
+            let a = Args::parse(args, &[], &[])?;
+            let [p] = a.exactly("screen <端末>")?;
+            let app = App::connect()?;
+            let v = app.rpc("panes.screen", json!({ "id": app.pane(p)? }))?;
+            if a.has("--json") {
+                out_json(&v);
+            } else {
+                out(text(&v, "screen").trim_end());
+            }
+            Ok(0)
+        }
         "close" => {
             let a = Args::parse(args, &[], &[])?;
             let [p] = a.exactly("close <端末>")?;
-            App::connect()?.rpc("panes.close", json!({ "id": p }))?;
+            let app = App::connect()?;
+            app.rpc("panes.close", json!({ "id": app.pane(p)? }))?;
             if a.has("--json") {
                 out_json(&json!({ "status": "closed" }));
             }

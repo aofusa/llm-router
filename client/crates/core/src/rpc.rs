@@ -31,6 +31,8 @@ const CLI_OPS: &[(&str, bool)] = &[
     ("providers.refresh", false),
     ("providers.reset", false),
     ("providers.login", true),
+    ("panes.list", false),
+    ("panes.screen", false),
     ("panes.close", false),
 ];
 
@@ -201,6 +203,7 @@ impl Engine {
                 json!({ "pane_id": self.open_shell(id, Some(&command))?, "command": command })
             }
             "panes.list" => json!(self.conversation_panes()),
+            "panes.screen" => json!({ "screen": self.panes.get(need("id")?).context("端末が閉じています")?.screen() }),
             "panes.shell" => json!({ "pane_id": self.open_shell(s("provider"), a["command"].as_str())? }),
             "panes.view" => json!({ "replay": self.view_pane(need("id")?)? }),
             "panes.unview" => {

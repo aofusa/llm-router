@@ -12,7 +12,7 @@ Claude Code や Grok Build の公式 CLI をアプリの中で対話画面のま
 普段の端末からも、`app-connector list` で一覧を見て `app-connector attach <名前>` で同じ画面に入れる(離れるときは Ctrl+])。
 
 ### Windows で 1 つのフォルダに収めて使う
-exe を `app-connector.exe` という名前で置き、`packaging/windows-portable/` の `.cmd` を同じフォルダに入れて `start.cmd` で起動する。アプリと CLI の設定・履歴・ログイン情報がすべてそのフォルダに入る。普段の CLI とは別にログインが要る。コマンドは `cli.cmd status` のように `cli.cmd` から使う。
+exe を `app-connector.exe` という名前で置き、`packaging/windows-portable/` の `.cmd` を同じフォルダに入れて `start.cmd` で起動する。アプリと CLI の設定・履歴・ログイン情報がすべてそのフォルダに入る。普段の CLI とは別にログインが要る。コマンドは `cli.cmd status` のように `cli.cmd` から使う。`serve.cmd` は窓なしで起動し、SSH を切っても動き続ける。
 
 ### 窓を使わずにコマンドで操作する
 窓を開いたアプリか、`app-connector serve`(窓なし)が動いていれば、別の端末から操作できる。窓版につないだ場合は、送った依頼が画面にも出る。
