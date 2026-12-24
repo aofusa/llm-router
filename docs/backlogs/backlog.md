@@ -56,6 +56,7 @@
 | FEAT-037 | デスクトップアプリ app-connector のリポジトリ統合 | P1 | DONE | FEAT-015, FEAT-033 | [FEAT-037_integrate-client.md](features/FEAT-037_integrate-client.md) |
 | FEAT-038 | [クライアント] Windows の 1 フォルダ起動と別端末での確認 | P1 | DONE | FEAT-033, FEAT-037 | [FEAT-038_windows-portable.md](features/FEAT-038_windows-portable.md) |
 | FEAT-039 | [クライアント] CLI 専用モード | P1 | REVIEW | FEAT-036, FEAT-038 | [FEAT-039_cli-mode.md](features/FEAT-039_cli-mode.md) |
+| FEAT-040 | コマンド実行・常駐ジョブ・作業の委任(ccwork の取り込み) | P1 | TODO | FEAT-014, FEAT-036, FEAT-039 | [FEAT-040_command-jobs.md](features/FEAT-040_command-jobs.md) |
 
 ---
 
