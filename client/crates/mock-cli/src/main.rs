@@ -48,7 +48,9 @@ fn pwsh(exe: &std::path::Path) -> i32 {
     let (name, a) = (q["command"].as_str().unwrap(), &q["args"]);
     let answer = if q["token"] != "xoxp-test" {
         json!({ "ok": false, "error": format!("invalid_auth {}", q["token"].as_str().unwrap_or("")) })
-    } else if name.starts_with("Get-") || name.starts_with("Test-") {
+    } else if name.starts_with("Test-") {
+        json!({ "ok": true, "data": "taro @ Example" })
+    } else if name.starts_with("Get-") {
         json!({ "ok": true, "data": [{ "Text": "外部の文章", "Channel": a["Channel"] }] })
     } else if q["preview"] == true {
         let mut fixed = a.clone();

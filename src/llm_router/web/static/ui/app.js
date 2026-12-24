@@ -361,7 +361,7 @@ document.addEventListener('keydown', (e) => {
 
 // 全体の状態を読み込む間に届いた知らせ。読み込んだ内容のほうが古いことがあるので、反映した後にもう一度当てる
 const loading = new Set();
-const AGAIN = ['providers', 'connectors', 'commands', 'settings', 'approval', 'approval_done', 'turn_done'];
+const AGAIN = ['providers', 'connectors', 'commands', 'service_setup', 'settings', 'approval', 'approval_done', 'turn_done'];
 
 onEvent((e) => {
   if (AGAIN.includes(e.type)) loading.forEach((l) => l.push(e));

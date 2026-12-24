@@ -249,7 +249,19 @@ impl Engine {
                 json!({ "ms": t.elapsed().as_millis() as u64, "via": up.map_or("直接".into(), |u| format!("{}:{}", u.host, u.port)) })
             }
             "services.status" => self.service_status(),
-            "services.setup" => json!({ "pane_id": self.setup_services()? }),
+            "services.setup" => {
+                self.setup_services(need("service")?)?;
+                self.service_status()
+            }
+            "services.setup.stop" => {
+                self.stop_setup();
+                Value::Null
+            }
+            "services.tools.remove" => {
+                self.remove_tools()?;
+                self.service_status()
+            }
+            "services.connect" => self.connect_service(need("service")?, s("token"))?,
             "services.test" => self.test_service(need("service")?)?,
             "services.token" => {
                 self.set_service_token(need("service")?, s("token"))?;

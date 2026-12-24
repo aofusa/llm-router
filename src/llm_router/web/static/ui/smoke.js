@@ -172,6 +172,21 @@ async function main() {
     await openConversation(S.id);
     return seen;
   });
+  await step('外部サービスは、確認してからでないと何も入れない', async () => {
+    showSettings('accounts');
+    const root = $('#settings'), sections = () => root.querySelectorAll('[data-service]');
+    check(!sections().length && !S.settings.services.enabled, '最初からオンになっている');
+    root.querySelector('input[type=checkbox]').click();
+    const slack = await until('サービスの一覧', () => sections().length === 2 && sections()[0]);
+    [...slack.querySelectorAll('button')].find((b) => b.innerText === '連携する').click();
+    const text = await until('確認の画面', () => { const t = sections()[0].innerText; return /インストールする|自動で入れられません|トークン/.test(t) && t; });
+    check(!S.info.services.setup, '確認の前に導入が始まった');
+    [...sections()[0].querySelectorAll('button')].find((b) => b.innerText === 'やめる').click();
+    root.querySelector('input[type=checkbox]').click();
+    await until('オフ', () => !sections().length && !S.settings.services.enabled);
+    await openConversation(S.id);
+    return text;
+  });
   await step('ファイル経由のコマンド実行を画面で切り替える', async () => {
     showSettings('commands');
     const boxes = () => document.querySelectorAll('#settings input[type=checkbox]');

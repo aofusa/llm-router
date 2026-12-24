@@ -338,7 +338,7 @@ fn find_bash(path: Option<&str>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn powershell() -> PathBuf {
+pub(crate) fn powershell() -> PathBuf {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
@@ -1042,8 +1042,9 @@ trap 'exit 143' TERM
                     ps(&place)
                 ),
             )?;
-            cmd = Command::new(if seven { self.find_pwsh()? } else { powershell() });
-            cmd.args(["-NoProfile", "-NonInteractive", "-File"]).arg(&wrap);
+            let program = if seven { self.find_pwsh()? } else { vec![powershell().to_string_lossy().into_owned()] };
+            cmd = Command::new(&program[0]);
+            cmd.args(&program[1..]).args(["-NoProfile", "-NonInteractive", "-File"]).arg(&wrap);
         }
         let out = |n: &str| fs::File::create(files.at("done", &format!("{}.{n}.txt", q.id)));
         cmd.current_dir(folder).envs(self.run_env(&q.id)).env("CCWORK_HANDOFF", &files.dir).stdin(Stdio::null()).stdout(out("stdout")?).stderr(out("stderr")?);
@@ -1222,7 +1223,9 @@ trap 'exit 143' TERM
         let program = if matches!(q.shell.as_str(), "powershell" | "pwsh") {
             let f = files.at("jobs", &format!("{}.ps1", q.name));
             fs::write(&f, format!("\u{feff}{}", q.script.replace('\n', "\r\n")))?;
-            vec![text(if q.shell == "pwsh" { self.find_pwsh()? } else { powershell() }), "-NoProfile".into(), "-File".into(), text(f)]
+            let mut program = if q.shell == "pwsh" { self.find_pwsh()? } else { vec![text(powershell())] };
+            program.extend(["-NoProfile".into(), "-File".into(), text(f)]);
+            program
         } else {
             let exe = find_bash(self.opts.path.as_deref()).context("bash was not found (on Windows, install Git for Windows or use shell=powershell)")?;
             let f = files.at("jobs", &format!("{}.sh", q.name));
