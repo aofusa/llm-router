@@ -1,7 +1,7 @@
 // `app-connector --smoke-test 結果.json` のときだけ読み込まれる自己診断。
 // 実物の CLI には表示と入力欄の確認だけを行い、依頼は模擬 CLI にだけ送る。
-import { rpc, toBase64 } from './bridge.js';
-import { S, openConversation } from './app.js';
+import { deliver, rpc, toBase64 } from './bridge.js';
+import { S, load, openConversation } from './app.js';
 import * as terminal from './terminal.js';
 import { showSettings } from './settings.js';
 
@@ -152,6 +152,14 @@ async function main() {
     await until('2 文字', () => $('#list button small')?.innerText.includes('会議') );
     $('#search').value = '';
     $('#search').dispatchEvent(new Event('input'));
+  });
+  await step('読み込み中に届いた状態が、古い内容で上書きされない', async () => {
+    const wait = load();
+    deliver({ type: 'providers', providers: S.providers.map((p) => ({ ...p, reason: '新しい状態' })) });
+    await wait;
+    check(S.providers.length && S.providers.every((p) => p.reason === '新しい状態'), JSON.stringify(S.providers));
+    await load();
+    check(S.providers.every((p) => p.reason !== '新しい状態'), '読み込み直しても変わらない');
   });
   await step('設定の全項目を開く', async () => {
     const seen = [];

@@ -60,7 +60,7 @@ pub(crate) fn title(service: &str) -> &'static str {
 
 #[derive(Default)]
 pub(crate) struct Services {
-    /// 確かめた pwsh の場所 → 版。
+    /// 起動して確かめた pwsh の場所 → 版。
     versions: Mutex<HashMap<PathBuf, String>>,
 }
 
@@ -79,6 +79,13 @@ fn exe(name: &str) -> String {
 fn version_ok(text: &str) -> bool {
     let mut n = text.trim().trim_start_matches("PowerShell ").split('.').map(|x| x.parse::<u32>().ok());
     matches!((n.next().flatten(), n.next().flatten()), (Some(a), Some(b)) if (a, b) >= PWSH_MIN)
+}
+
+/// 配布物に同梱の一覧から版を読む。
+fn version_beside(pwsh: &Path) -> Option<String> {
+    let real = pwsh.canonicalize().ok()?;
+    let v: Value = serde_json::from_slice(&std::fs::read(real.with_file_name("pwsh.deps.json")).ok()?).ok()?;
+    v["libraries"].as_object()?.keys().find_map(|k| k.strip_prefix("Microsoft.PowerShell.SDK/")).map(|v| format!("PowerShell {v}"))
 }
 
 /// Windows では本人のアカウントでだけ復号できる形にする。ほかの OS では、本人だけが読めるファイルに置く。
@@ -146,25 +153,15 @@ impl Engine {
         std::env::split_paths(self.opts.path.as_deref().unwrap_or(&env)).map(|d| d.join(exe(name))).find(|p| p.is_file())
     }
 
-    /// 使える PowerShell 7 の場所と版。
-    pub(crate) fn find_pwsh(&self) -> Result<(PathBuf, String)> {
+    /// 見つけた PowerShell 7 の場所と版。起動はしない(起動すると、それだけで利用者のフォルダに書く)。版が読めなければ空。
+    fn look_for_pwsh(&self) -> Result<(PathBuf, String)> {
         let set = self.settings().services.pwsh;
         let list = if set.is_empty() { vec![self.tools_dir().join(PWSH_DIR).join(exe("pwsh"))].into_iter().chain(self.on_path("pwsh")).collect() } else { vec![PathBuf::from(set)] };
         let mut old = String::new();
         for p in list.into_iter().filter(|p| p.is_file()) {
             let known = self.services.versions.lock().unwrap().get(&p).cloned();
-            let v = match known {
-                Some(v) => v,
-                None => {
-                    let mut c = Command::new(&p);
-                    c.arg("--version").envs(self.service_env()?);
-                    let (_, v, _) = run(c, "", Duration::from_secs(30), &AtomicBool::new(false))?;
-                    let v = v.trim().to_string();
-                    self.services.versions.lock().unwrap().insert(p.clone(), v.clone());
-                    v
-                }
-            };
-            if version_ok(&v) {
+            let v = known.or_else(|| version_beside(&p)).unwrap_or_default();
+            if v.is_empty() || version_ok(&v) {
                 return Ok((p, v));
             }
             old = v;
@@ -174,6 +171,21 @@ impl Engine {
             bail!("{need}が見つかりません。設定の「外部サービス」で準備してください")
         }
         bail!("{need}が要ります(見つかったもの: {old})")
+    }
+
+    /// 使う直前に呼ぶ。版が読めなかったものは、ここで初めて起動して確かめる。
+    pub(crate) fn find_pwsh(&self) -> Result<PathBuf> {
+        loop {
+            let (p, v) = self.look_for_pwsh()?;
+            if !v.is_empty() {
+                return Ok(p);
+            }
+            let mut c = Command::new(&p);
+            c.arg("--version").envs(self.service_env()?);
+            let (_, v, _) = run(c, "", Duration::from_secs(30), &AtomicBool::new(false))?;
+            let v = if v.trim().is_empty() { "不明" } else { v.trim() };
+            self.services.versions.lock().unwrap().insert(p, v.into());
+        }
     }
 
     fn find_ntn(&self) -> Result<PathBuf> {
@@ -226,7 +238,7 @@ impl Engine {
         let service = service.context("知らない操作です")?;
         let writes = command(name).is_some_and(|c| c.1) && !preview;
         let token = self.service_token(service).with_context(|| format!("{} のトークンが設定されていません", title(service)))?;
-        let (pwsh, _) = self.find_pwsh()?;
+        let pwsh = self.find_pwsh()?;
         let ntn = if service == "notion" { self.find_ntn()?.to_string_lossy().into_owned() } else { String::new() };
         let input = json!({ "command": name, "args": args, "token": token, "ntn": ntn, "preview": preview }).to_string();
         let mut c = Command::new(pwsh);
@@ -267,12 +279,16 @@ impl Engine {
     }
 
     pub(crate) fn service_status(&self) -> Value {
-        let (pwsh, error) = match self.find_pwsh() {
-            Ok((p, v)) => (format!("{v}({})", p.display()), String::new()),
-            Err(e) => (String::new(), format!("{e:#}")),
+        // オフの間は探さない
+        let on = self.settings().services.enabled;
+        let (pwsh, error) = match on.then(|| self.look_for_pwsh()) {
+            None => Default::default(),
+            Some(Ok((p, v))) => (format!("{}({})", if v.is_empty() { "版は使うときに確かめます" } else { &v }, p.display()), String::new()),
+            Some(Err(e)) => (String::new(), format!("{e:#}")),
         };
+        let ntn = if on { self.find_ntn().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
         json!({
-            "pwsh": pwsh, "error": error, "ntn": self.find_ntn().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            "pwsh": pwsh, "error": error, "ntn": ntn,
             "tokens": { "slack": self.token_file("slack").exists(), "notion": self.token_file("notion").exists() },
             "can_setup": cfg!(all(windows, target_arch = "x86_64")),
         })

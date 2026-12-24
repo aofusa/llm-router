@@ -34,6 +34,7 @@ struct Cli {
 fn pwsh(exe: &std::path::Path) -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["--version"] {
+        std::fs::write(exe.with_file_name("started.log"), "").unwrap();
         println!("PowerShell 7.6.11");
         return 0;
     }

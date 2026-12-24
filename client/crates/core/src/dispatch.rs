@@ -1042,7 +1042,7 @@ trap 'exit 143' TERM
                     ps(&place)
                 ),
             )?;
-            cmd = Command::new(if seven { self.find_pwsh()?.0 } else { powershell() });
+            cmd = Command::new(if seven { self.find_pwsh()? } else { powershell() });
             cmd.args(["-NoProfile", "-NonInteractive", "-File"]).arg(&wrap);
         }
         let out = |n: &str| fs::File::create(files.at("done", &format!("{}.{n}.txt", q.id)));
@@ -1222,7 +1222,7 @@ trap 'exit 143' TERM
         let program = if matches!(q.shell.as_str(), "powershell" | "pwsh") {
             let f = files.at("jobs", &format!("{}.ps1", q.name));
             fs::write(&f, format!("\u{feff}{}", q.script.replace('\n', "\r\n")))?;
-            vec![text(if q.shell == "pwsh" { self.find_pwsh()?.0 } else { powershell() }), "-NoProfile".into(), "-File".into(), text(f)]
+            vec![text(if q.shell == "pwsh" { self.find_pwsh()? } else { powershell() }), "-NoProfile".into(), "-File".into(), text(f)]
         } else {
             let exe = find_bash(self.opts.path.as_deref()).context("bash was not found (on Windows, install Git for Windows or use shell=powershell)")?;
             let f = files.at("jobs", &format!("{}.sh", q.name));

@@ -1,6 +1,6 @@
 # FEAT-042 画面からの連携セットアップ(PowerShell と dotnet)
 
-- ステータス: TODO(設計済み。実装の指示待ち)
+- ステータス: IN_PROGRESS
 - 優先度: P1
 - 依存: FEAT-041
 

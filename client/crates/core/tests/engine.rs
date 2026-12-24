@@ -601,6 +601,33 @@ fn services_work_without_commands_and_tell_what_is_missing() {
     t.until("案内", || std::fs::read_to_string(t.handoff().join("GUIDE.md")).ok().filter(|g| g.contains("npm test") && g.contains("Send-SlackMessage") && g.contains("pwsh")));
 }
 
+/// 状態を見せるだけでは PowerShell を起動しない。オフの間は探しもしない。
+#[test]
+fn looking_at_the_status_never_starts_powershell() {
+    let t = setup(&[]);
+    let dir = t.workspace().parent().unwrap().join("tools/pwsh-7.6.11");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(&t.settings().providers[0].command, dir.join(format!("pwsh{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    let see = || {
+        let a = t.call("bootstrap", &json!({})).unwrap()["services"].take();
+        assert_eq!(a, t.call("services.status", &json!({})).unwrap());
+        assert!(!dir.join("started.log").exists(), "PowerShell を起動した");
+        a
+    };
+    let off = see();
+    assert!(off["pwsh"] == "" && off["error"] == "", "{off}");
+    assert!(!t.workspace().parent().unwrap().join("services").exists(), "オフなのに用意した");
+    t.services(json!({ "enabled": true, "slack": true }));
+    assert!(see()["pwsh"].as_str().unwrap().starts_with("版は使うとき"));
+    let deps = |v: &str| std::fs::write(dir.join("pwsh.deps.json"), json!({ "libraries": { "pwsh/1": {}, format!("Microsoft.PowerShell.SDK/{v}"): {} } }).to_string()).unwrap();
+    deps("7.6.12");
+    assert!(see()["pwsh"].as_str().unwrap().starts_with("PowerShell 7.6.12("));
+    deps("7.4.1");
+    // PATH に別の PowerShell 7 がある端末では、そちらが使われる
+    let old = see();
+    assert!(old["error"].as_str().unwrap().contains("7.4.1") || old["pwsh"] != "", "{old}");
+}
+
 #[test]
 fn service_writes_send_only_what_the_user_approved() {
     let t = setup(&[]);
