@@ -66,6 +66,7 @@ ROUTER_LLM_MODEL=gemma4:e2b python3.12 -m llm_router.main --model-path /path/to/
 ## 利用方法 (Web / REST API / MCP)
 
 - **チャット画面**: `http://127.0.0.1:8080/` を開き、`ROUTER_API_TOKEN` でログインします。会話の履歴と検索、画像・ファイルの添付、モデルと思考の深さの選択、書き込みの承認、CLI の端末、設定(優先度・プロキシ・MCP・Slack / Notion の連携)が使えます。デスクトップアプリと同じ画面です。
+- **外部サービスの操作(既定はオフ)**: 「設定」→「外部サービス」で Slack・Notion・AWS を連携できます。必要な道具(.NET SDK・PowerShell 7・Notion CLI・AWS CLI)は、「インストールする」を押したときだけ公式の配布元から取り、`ROUTER_STATE_DIR/tools` に置きます。書き込みは、内容を見て承認するまで送りません。アカウント機能を使うサーバでは使えません。
 - **管理ダッシュボード**: 従来の画面は `/dashboard` にあります。
 - **REST API (`curl`)**:
   ```bash

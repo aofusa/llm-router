@@ -93,20 +93,34 @@ FEAT-041 で予定していたサーバ側の連携(`kind: service`、承認、�
 5. SharePoint・Teams・Copilot Studio は、FEAT-041 の作業予定 5〜7 と合わせて画面に足す
 
 ## 受け入れ基準
-- [ ] 「インストールする」を押すまで、通信もファイルの作成もしない
+- [x] 「インストールする」を押すまで、通信もファイルの作成もしない
 - [ ] 何もない Windows と AL2023 で、画面の操作だけで Slack と Notion の接続確認まで進む
-- [ ] ハッシュが合わないものを実行しない
-- [ ] 取得の中断・失敗の後、もう一度始めると完了する
-- [ ] `tools/` とデータフォルダの外に書かない(残るものは一覧にして示す)
-- [ ] 配置済みの道具をそのまま使える
-- [ ] オフのとき、両方とも今までと同じに動く
+- [x] ハッシュが合わないものを実行しない
+- [x] 取得の中断・失敗の後、もう一度始めると完了する
+- [x] 導入と連携の操作で、`tools/` とデータフォルダの外に書かない
+- [x] 配置済みの道具をそのまま使える
+- [x] オフのとき、両方とも今までと同じに動く
 
-## 未確認の点
-- `dotnet tool` で入れた `pwsh` で、`worker.ps1`・PnP.PowerShell・MSAL が ZIP 版と同じに動くか
-- `dotnet` が環境変数で向け直した場所の外に書かないか
-- `pwsh` が起動時に作る空のフォルダ `%LOCALAPPDATA%\Microsoft\PowerShell` を避けられるか(BUG-009)。避けられなければ、連携を使う間だけの例外として利用者に示す
-- AL2023 で PowerShell 7.6 と PnP.PowerShell が動くか(PowerShell の対応 OS の一覧に Amazon Linux はない)
-- 組織の端末管理が、`tools/` に置いた `dotnet.exe` の実行を止めないか
+## 試作と試験の結果
+| 対象 | 結果 |
+|---|---|
+| Windows で、何もない状態からの導入(公式の配布元) | 取得を途中で止めて始め直しても完了。本物の Notion に問い合わせ、不正なトークンを断られるところまで動作。`run` とジョブの `shell: pwsh` も動作 |
+| Windows でフォルダの外に書かないか | `ProgramData` の目印、`~\.dotnet`、`~\.nuget`、`%LOCALAPPDATA%\Microsoft\PowerShell` の数が導入の前後で同じ |
+| AL2023 のコンテナ(`libicu` なし、一般ユーザー)での導入 | 導入、Slack と Notion への問い合わせ、`run` の `shell: pwsh` まで動作 |
+| 模擬の試験 | サーバ、Mac・Windows のコア、画面の自己診断で合格 |
+
+分かったこと:
+- **`dotnet` と、`dotnet tool` で入れた `pwsh` は、起動のたびに `C:\ProgramData\Microsoft\NetFramework\BreadcrumbStore` に目印を書く。** 環境変数 `ProgramData` をデータフォルダの中へ向けると書かない。`run` では起動の間だけ向け直し、利用者のスクリプトには元の値を見せる。
+- 付属の起動役 `pwsh` は、`PATH` にある別の `dotnet` を使ってしまう。`dotnet pwsh.dll` の形で直接動かす。
+- `libicu` がなければ `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` で動く。日本語の読み書きには影響しない。Docker の `INSTALL_SERVICES=true` は、並べ替えなど文化圏に依存する処理が要るときだけでよい。
+- 導入の進み具合の「出力の記録を開く」は作らず、失敗の理由を画面に出すだけにした。
+
+## 残っていること
+- `run` の `shell: pwsh` は利用者の環境で動かすので、PowerShell 自身の起動用キャッシュ(`%LOCALAPPDATA%\Microsoft\PowerShell`、Linux では `~/.cache/powershell`)ができる
+- 組織の端末管理が、`tools/` に置いた `dotnet.exe` の実行を止めないか(配布先には ZIP 版が配置済みで、`dotnet.exe` は使わない)
+- arm64 での導入
+- 実物の Slack・Notion のアカウントでの接続(利用者のトークンの設定待ち)
+- SharePoint・Teams・Copilot Studio の画面(FEAT-041 の残りと合わせる)
 
 ## 参考
 - [dotnet tool install](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-tool-install) / [.NET の環境変数](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-environment-variables) / [配布情報](https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json)

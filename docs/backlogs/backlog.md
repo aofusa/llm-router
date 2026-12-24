@@ -60,7 +60,7 @@
 | FEAT-041 | 本人のアカウントで外部サービスを操作する(PowerShell 7、MCP なし。Slack・Notion・SharePoint・Teams・Copilot Studio) | P1 | IN_PROGRESS | FEAT-016, FEAT-032, FEAT-039, FEAT-040 | [FEAT-041_account-services.md](features/FEAT-041_account-services.md) |
 | FEAT-042 | 画面からの連携セットアップ(PowerShell と dotnet。app-connector・llm-router 共通) | P1 | IN_PROGRESS | FEAT-041 | [FEAT-042_service-setup.md](features/FEAT-042_service-setup.md) |
 | FEAT-043 | GitHub セルフホストランナーと、AWS 上での自動テスト(llm-router、既定オフ) | P2 | TODO | FEAT-010, FEAT-018, FEAT-040, FEAT-042, FEAT-044 | [FEAT-043_github-runner.md](features/FEAT-043_github-runner.md) |
-| FEAT-044 | AWS の操作(llm-router、既定オフ) | P2 | TODO | FEAT-041, FEAT-042 | [FEAT-044_aws-operations.md](features/FEAT-044_aws-operations.md) |
+| FEAT-044 | AWS の操作(llm-router、既定オフ) | P2 | IN_PROGRESS | FEAT-041, FEAT-042 | [FEAT-044_aws-operations.md](features/FEAT-044_aws-operations.md) |
 
 ---
 

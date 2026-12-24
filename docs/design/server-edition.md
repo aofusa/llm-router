@@ -48,6 +48,16 @@ CLI を対話画面のまま常駐させ、tty(PTY または tmux)から入力�
 - アカウント有効時は、CLI の設定フォルダを利用者ごとに分け、**各利用者が自分の資格でサインインする。** 1 人の契約を複数人で共有する構成は、Anthropic の条件に反するため提供しない。
 - 入出力の詳細は [app-connector の設計](client/architecture.md)(「チャットの入出力」)に合わせ、模擬 CLI の試験データを共有する。
 
+## 外部サービスの操作
+`chat/services.py`(Slack・Notion)と `chat/aws.py`(AWS)。app-connector の `services.rs` と同じ動きで、`worker.ps1`・`relay.ps1`・導入表 `tools.json` を共用する。AWS はサーバだけにある。
+
+- 依頼は `.handoff` の `kind: service` で受け、道具を 1 件ずつ別のプロセスで動かす。書く操作は、内容を見せて承認されたものだけを送る。
+- トークンと AWS の資格情報は `ROUTER_STATE_DIR/services` に、本人だけが読める形で置く。道具の標準入力か専用の設定ファイルでだけ渡す。
+- 外部の内容を読んだ会話では、設定に関係なくコマンドの実行も確認する。
+- 道具は `ROUTER_STATE_DIR/tools` に置く。ECS では永続ボリュームがないと、タスクの入れ替えで入れ直しになる。
+
+詳細は [FEAT-041](../backlogs/features/FEAT-041_account-services.md)、[FEAT-042](../backlogs/features/FEAT-042_service-setup.md)、[FEAT-044](../backlogs/features/FEAT-044_aws-operations.md)。
+
 ## ログインと連携
 - app-connector と同じく CLI ベースとし、独自の OAuth は実装しない。利用者は Web 画面の端末から `claude` や `grok` を操作してログインする。アカウント有効時は、それぞれ自分専用の環境で行う。
 - Slack・Notion・Microsoft 365 は、Claude の公式コネクタなど CLI 側の機能を使う。
