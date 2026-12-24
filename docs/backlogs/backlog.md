@@ -70,7 +70,7 @@
 | BUG-005 | [クライアント] ログイン用シェルの入力が PowerShell の履歴に残る | 中 | DONE | FEAT-036 | [BUG-005_powershell-history.md](bugs/BUG-005_powershell-history.md) |
 | BUG-006 | [クライアント] CLI の初回設定とログイン待ちの画面を見分けられない | 中 | REVIEW | FEAT-036 | [BUG-006_first-run-screens.md](bugs/BUG-006_first-run-screens.md) |
 | BUG-007 | [クライアント] 答えた承認がもう一度出る | 中 | DONE | FEAT-036 | [BUG-007_repeated-approval.md](bugs/BUG-007_repeated-approval.md) |
-| BUG-008 | [クライアント] Grok への依頼の記号が消え、回答に画面の飾りが混ざる | 高 | REVIEW | FEAT-036 | [BUG-008_grok-answers.md](bugs/BUG-008_grok-answers.md) |
+| BUG-008 | [クライアント] Grok への依頼の記号が消え、回答に画面の飾りが混ざる | 高 | DONE | FEAT-036 | [BUG-008_grok-answers.md](bugs/BUG-008_grok-answers.md) |
 
 ---
 
