@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from llm_router.chat import services
+from llm_router.chat import aws, services
 from llm_router.chat.store import NotFound, new_id, now_ms
 from llm_router.providers.hooks import HookEvent
 from llm_router.sessions.pty_backend import PRIVATE_ENV
@@ -46,6 +46,7 @@ SERVICE_NOTE = (
     "To read or write the Slack and Notion accounts of the user, use the request files described in .handoff/GUIDE.md "
     "in the working directory. Read that guide before the first request and follow it."
 )
+AWS_NOTE = "The same request files also operate the AWS account of the user."
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 KINDS = ("run", "task", "job", "screen", "keys", "kill", "jobs", "reset-shell", "service")
@@ -275,11 +276,15 @@ class Dispatcher:
         """この作業フォルダの CLI に渡す、依頼ファイルの案内。"""
         if not self.offers(cwd):
             return ""
-        return " ".join(n for on, n in ((self.settings.enabled, NOTE), (self.e.settings.services.enabled, SERVICE_NOTE)) if on)
+        return " ".join(n for on, n in ((self.settings.enabled, NOTE), (self.e.settings.services.enabled, SERVICE_NOTE), (self._aws, AWS_NOTE)) if on)
+
+    @property
+    def _aws(self) -> bool:
+        return self.e.settings.services.enabled and self.e.settings.services.aws
 
     def _guide(self) -> str:
         c, s = self.settings.enabled, self.e.settings.services.enabled
-        return "\n".join(p.read_text(encoding="utf-8") for on, p in ((c, GUIDE), (s, services.GUIDE), (c and s, services.PWSH_GUIDE)) if on)
+        return "\n".join(p.read_text(encoding="utf-8") for on, p in ((c, GUIDE), (s, services.GUIDE), (c and s, services.PWSH_GUIDE), (self._aws, aws.GUIDE)) if on)
 
     def unattended(self, conversation: str) -> bool:
         """ファイル経由で任された作業を、確認なしで進めるか。"""
@@ -419,7 +424,7 @@ class Dispatcher:
             "input": shown, "question": question, "options": [["1", yes], ["2", "断る"]],
         }
         self.waiting[q.id] = Waiting(view, q.parent)
-        self.e.store.audit(conversation, view["provider"], "approval_requested", f"{view['tool']} {json.dumps(view['input'], ensure_ascii=False)}")
+        self.e.store.audit(conversation, view["provider"], "approval_requested", f"{view['tool']} {json.dumps(aws.masked(shown), ensure_ascii=False)}")
         self.e.emit("approval", approval=view)
 
     # ---- 見張り ----
@@ -659,15 +664,15 @@ class Dispatcher:
     async def _run_service(self, q: Request, run: Running, folder: Path, root: Path) -> Done:
         """外部サービスの操作。書くものは、宛先を調べて利用者に見せ、承認された内容だけを送る。"""
         sv, audit, cid = self.e.services, self.e.store.audit, run.conversation
-        service, writes = services.COMMANDS[q.command]
-        provider, args = self._provider(cid), q.args
+        service, writes = services.COMMANDS[q.command][0], services.writes(q.command, q.args)
+        provider, args, account = self._provider(cid), q.args, ""
 
         def gone() -> bool:
             return run.cancel.is_set() or bool(q.parent and q.parent not in self.running)
 
         async def ask(preview: bool) -> Any:
             """読む操作は、止められたらすぐにやめる。送り始めた書き込みは途中で止めない。"""
-            work = asyncio.create_task(sv.call(q.command, args, preview))
+            work = asyncio.create_task(sv.call(q.command, args, folder, preview=preview, expect=account))
             try:
                 while not work.done():
                     await asyncio.wait({work}, timeout=0.05)
@@ -684,7 +689,7 @@ class Dispatcher:
                 look = await ask(preview=True)
             except (services.Refused, services.Unknown) as exc:
                 return Done("failed", 1, str(exc))
-            args = look["args"]
+            args, account = look["args"], look["account"]
             shown = {"操作": look["what"], "アカウント": look["account"], "宛先": look["target"], **({"場所": look["url"]} if look.get("url") else {}), **args}
             self._ask(q, cid, f"{services.TITLES[service]}への書き込み", shown, "あなたのアカウントで、この内容を送りますか?", "送る")
             while (w := self.waiting.get(q.id)) and w.answer is None and not gone():

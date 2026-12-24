@@ -659,6 +659,18 @@ fn installs_the_tools_and_uses_them() {
     // 入れた PowerShell と ntn で、本物の相手に断られるところまで進む
     let e = t.call("services.connect", &json!({ "service": "notion", "token": "ntn_invalid" })).unwrap_err().to_string();
     assert!(e.contains("API token is invalid"), "{e}");
+    // run とジョブからも使える。起動の間だけ向け直した場所は、スクリプトには見えない
+    t.commands_on(json!({}));
+    let script = "\"$($PSVersionTable.PSVersion)|$env:ProgramData|日本語\"; try { Search-Notion x } catch { \"$_\" }";
+    let want = format!("7.6.11|{}|日本語", std::env::var("ProgramData").unwrap());
+    let r = t.request("0001-a", "run", json!({ "shell": "pwsh", "script": script, "timeout_sec": 60 }));
+    let out = r["stdout_tail"].as_str().unwrap();
+    assert!(r["status"] == "done" && out.contains(&want) && out.contains("トークンが設定されていません"), "{r}");
+    t.request("0002-b", "job", json!({ "shell": "pwsh", "name": "ps", "script": "\"$env:ProgramData\"; Read-Host" }));
+    std::thread::sleep(Duration::from_secs(5));
+    let r = t.request("0003-c", "screen", json!({ "name": "ps" }));
+    assert!(r["stdout_tail"].as_str().unwrap().contains(&std::env::var("ProgramData").unwrap()), "{r}");
+    t.request("0004-d", "kill", json!({ "name": "ps" }));
     t.call("services.tools.remove", &json!({})).unwrap();
     assert_eq!(status()["missing"]["notion"].as_array().unwrap().len(), 3);
 }

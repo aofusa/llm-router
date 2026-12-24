@@ -81,7 +81,7 @@ READ = {"command": "Get-SlackMessage", "args": {"Channel": "C1"}}
 
 async def test_off_by_default_and_reading(w: Svc) -> None:
     info = await w.c.rpc("bootstrap")
-    assert not info["settings"]["services"]["enabled"] and info["services"]["missing"] == {"slack": [], "notion": []}
+    assert not info["settings"]["services"]["enabled"] and info["services"]["missing"] == {"slack": [], "notion": [], "aws": []}
     assert not (w.state / "services").exists() and not w.dir.exists()
     assert (await w.c.raw("services.token", service="slack", token="xoxb-bot")).status_code == 400
     await w.ready()
@@ -245,8 +245,9 @@ async def test_real_setup(w: Svc) -> None:
 def test_command_table_matches_scripts() -> None:
     worker, guide = (services.SCRIPTS / "worker.ps1").read_text(), services.GUIDE.read_text()
     read, write = worker.split("$read = @{")[1].split("$write = @{")
-    for name, (_, writes) in services.COMMANDS.items():
+    commands = {k: v for k, v in services.COMMANDS.items() if v[0] != "aws"}
+    for name, (_, writes) in commands.items():
         assert f"  '{name}' = " in (write if writes else read) and f"| `{name}` |" in guide, name
-    assert set(re.findall(r"^function (\S+?)\(", services.RELAY.read_text(), re.M)) == {*services.COMMANDS, "Invoke-Service"}
+    assert set(re.findall(r"^function (\S+?)\(", services.RELAY.read_text(), re.M)) == {*commands, "Invoke-Service"}
     assert services.version_ok("PowerShell 7.6.11\n") and services.version_ok("8.0.0") and not services.version_ok("PowerShell 7.5.9") and not services.version_ok("1.0.0 (Mock)")
     assert os.access(MOCK, os.R_OK)

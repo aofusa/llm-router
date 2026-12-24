@@ -14,9 +14,9 @@ import os
 import platform
 import re
 import shutil
-import signal
 import tarfile
 import time
+import zipfile
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,6 +24,8 @@ from xml.sax.saxutils import quoteattr
 
 import httpx
 
+from llm_router.chat import aws
+from llm_router.chat.tool_process import Refused, Unknown, run, write_private
 from llm_router.sessions.pty_backend import PRIVATE_ENV
 
 if TYPE_CHECKING:
@@ -36,9 +38,8 @@ GUIDE = UI / "service-guide.md"
 PWSH_GUIDE = UI / "service-guide-pwsh.md"
 RELAY = SCRIPTS / "relay.ps1"
 TOOLS: dict[str, Any] = json.loads((SCRIPTS / "tools.json").read_text(encoding="utf-8"))
-LIMIT = 120.0
 PWSH_MIN = (7, 6)
-TITLES = {"slack": "Slack", "notion": "Notion"}
+TITLES = {"slack": "Slack", "notion": "Notion", "aws": "AWS"}
 _PREFIXES = {"slack": ("xoxp-", "xoxe.xoxp-"), "notion": ("ntn_", "secret_")}
 RID = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}.get(platform.machine(), "")
 
@@ -48,19 +49,21 @@ COMMANDS: dict[str, tuple[str, bool]] = {
     "Send-SlackMessage": ("slack", True), "Update-SlackMessage": ("slack", True), "Add-SlackReaction": ("slack", True),
     "Search-Notion": ("notion", False), "Get-NotionPage": ("notion", False), "Get-NotionData": ("notion", False),
     "New-NotionPage": ("notion", True), "Add-NotionText": ("notion", True), "Edit-NotionPage": ("notion", True), "Add-NotionComment": ("notion", True),
+    # AWS は、操作ごとに aws.writes で決める
+    "Invoke-Aws": ("aws", True), "Copy-AwsS3": ("aws", True),
 }  # fmt: skip
 
 
-class Refused(ValueError):
-    """送る前の不備か、相手が断ったもの。"""
-
-
-class Unknown(ValueError):
-    """相手に届いたか分からない書き込み。"""
+def writes(name: str, args: Any) -> bool:
+    """利用者の承認が要る操作か。"""
+    service, change = COMMANDS[name]
+    return aws.writes(name, args) if service == "aws" else change
 
 
 def describe(name: str, args: Any) -> str:
     """記録に残す短い説明。"""
+    if COMMANDS[name][0] == "aws":
+        args = aws.masked(args)
     return f"{name} {json.dumps(args, ensure_ascii=False)}"[:1000]
 
 
@@ -78,35 +81,16 @@ def version_beside(pwsh: Path) -> str:
     return next((f"PowerShell {k.split('/')[1]}" for k in libs if k.startswith("Microsoft.PowerShell.SDK/")), "")
 
 
-def _kill(pid: int) -> None:
-    with suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, signal.SIGKILL)
-
-
-async def run(command: list[str], env: dict[str, str], cwd: Path, body: str = "", limit: float = LIMIT) -> tuple[int | None, str, str]:
-    """標準入力を渡して最後まで動かす。時間内に終わらなければ、終了コードは None。"""
-    pipe = asyncio.subprocess.PIPE
-    proc = await asyncio.create_subprocess_exec(*command, cwd=cwd, env=env, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True)
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(body.encode()), limit)
-    except TimeoutError:
-        return None, "", ""
-    finally:
-        # 出力を握ったままの子も残さない
-        _kill(proc.pid)
-        if proc.returncode is None:
-            await proc.wait()
-    return proc.returncode, out.decode("utf-8", errors="replace"), err.decode("utf-8", errors="replace")
-
-
-def _private(path: Path, body: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.unlink(missing_ok=True)
-    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as f:
-        f.write(body)
-
-
 def _unpack(file: Path, to: Path) -> None:
+    if file.suffix == ".zip":
+        with zipfile.ZipFile(file) as z:
+            for i in z.infolist():
+                # zipfile は実行の許可を戻さない
+                if (mode := i.external_attr >> 16 & 0o777) and not i.is_dir():
+                    Path(z.extract(i, to)).chmod(mode | 0o600)
+                else:
+                    z.extract(i, to)
+        return
     with tarfile.open(file) as t:
         t.extractall(to, filter="data")
 
@@ -119,7 +103,9 @@ def _known(service: str) -> str:
 
 def _check_token(service: str, token: str) -> str:
     token = token.strip()
-    kinds = _PREFIXES[_known(service)]
+    if service not in _PREFIXES:
+        raise ValueError("知らないサービスです")
+    kinds = _PREFIXES[service]
     if not token.startswith(kinds) or not re.fullmatch(r"[!-~]+", token):
         raise ValueError(f"{TITLES[service]} のトークンは {kinds[0]} で始まります。ボット用(xoxb-)などは使えません")
     return token
@@ -134,6 +120,7 @@ class Services:
         self._versions: dict[str, str] = {}
         self.view: dict[str, Any] | None = None
         self._setup: asyncio.Task[None] | None = None
+        self.aws = aws.Aws(self)
 
     @property
     def settings(self) -> ServiceSettings:
@@ -163,11 +150,13 @@ class Services:
         """空なら消す。"""
         self._check()
         token = _check_token(service, token) if token.strip() else ""
+        if service == "aws":
+            self.aws.forget()
         # アカウント名は、接続を確かめたときに書き直す
         for kind in ("token", "account"):
             self._file(service, kind).unlink(missing_ok=True)
         if token:
-            _private(self._file(service, "token"), token)
+            write_private(self._file(service, "token"), token)
         self.e.store.audit("", "", "service_token", f"{TITLES[service]}: {'保存' if token else '削除'}")
 
     async def _account(self, service: str, token: str) -> str:
@@ -176,6 +165,11 @@ class Services:
 
     async def test(self, service: str) -> dict[str, str]:
         self._check()
+        if service == "aws":
+            who = await self.aws.identity()
+            account = f"{who['account']} {who['arn'].split(':', 5)[5]}"
+            write_private(self._file(service, "account"), account)
+            return {"account": account}
         token = self._read(service, "token")
         if not token:
             raise ValueError(f"{TITLES[service]} のトークンが設定されていません")
@@ -187,8 +181,19 @@ class Services:
         token = _check_token(service, token)
         account = await self._account(service, token)
         self.set_token(service, token)
-        _private(self._file(service, "account"), account)
+        write_private(self._file(service, "account"), account)
         return {"account": account}
+
+    async def save_aws(self, a: dict[str, Any]) -> None:
+        self._check()
+        self.aws.save(a)
+        self._file("aws", "account").unlink(missing_ok=True)
+        self.e.store.audit("", "", "service_token", f"AWS: 登録({a.get('method')} {a.get('role_arn') or ''})")
+
+    async def login_aws(self) -> str:
+        """公式の CLI のログインを端末で行う。"""
+        self._check()
+        return await self.e.open_tool("AWS のログイン", self.aws.login_command(), self.aws.env())
 
     # ---- 道具を探す ----
 
@@ -233,12 +238,18 @@ class Services:
             return found
         raise ValueError("Notion の CLI(ntn)が見つかりません。設定の「外部サービス」で準備してください")
 
+    def find_aws(self) -> str:
+        own = self._dir("aws") / "aws"
+        if found := str(own) if own.is_file() else shutil.which("aws"):
+            return found
+        raise ValueError("AWS CLI が見つかりません。設定の「外部サービス」で準備してください")
+
     def missing(self, service: str) -> list[str]:
         """このサービスを使うのに足りない道具。"""
 
         def lacks(name: str) -> bool:
             try:
-                self._find_ntn() if name == "ntn" else self._look_for_pwsh()
+                {"ntn": self._find_ntn, "aws": self.find_aws}.get(name, self._look_for_pwsh)()
             except ValueError:
                 return not (name == "dotnet" and (self._dir("dotnet") / "dotnet").is_file())
             return False
@@ -265,7 +276,7 @@ class Services:
                 error = str(exc)
         return {
             "pwsh": pwsh, "error": error, "folder": str(self.tools), "can_setup": bool(RID), "setup": self.view,
-            "tokens": {s: self._file(s, "token").exists() for s in TITLES}, "accounts": {s: self._read(s, "account") for s in TITLES},
+            "tokens": {s: bool(self.aws.saved()) if s == "aws" else self._file(s, "token").exists() for s in TITLES}, "aws": self.aws.saved(), "accounts": {s: self._read(s, "account") for s in TITLES},
             "missing": {s: [self._describe(n) for n in self.missing(s)] if on else [] for s in TITLES},
         }  # fmt: skip
 
@@ -301,18 +312,22 @@ class Services:
         service = COMMANDS[name][0]
         if not getattr(s, service):
             return f"{TITLES[service]} is turned off in the app settings"
-        return "" if isinstance(args, dict) else "args must be a JSON object"
+        if not isinstance(args, dict):
+            return "args must be a JSON object"
+        return aws.problem(name, args) if service == "aws" else ""
 
     def read_outside(self, conversation: str) -> bool:
         """外部の内容を読んだ会話か。読んだ後のコマンドは、設定に関係なく確認する。"""
         return self.e.store.has_audit(conversation, "service_read")
 
-    async def call(self, name: str, args: Any, preview: bool) -> Any:
-        service, writes = COMMANDS[name]
+    async def call(self, name: str, args: Any, folder: Path, *, preview: bool, expect: str = "") -> Any:
+        service, change = COMMANDS[name]
+        if service == "aws":
+            return await self.aws.call(name, args, folder, preview=preview, expect=expect)
         token = self._read(service, "token")
         if not token:
             raise Refused(f"{TITLES[service]} のトークンが設定されていません")
-        return await self._call(name, service, token, args, preview=preview, writes=writes and not preview)
+        return await self._call(name, service, token, args, preview=preview, writes=change and not preview)
 
     async def _call(self, name: str, service: str, token: str, args: Any, *, preview: bool, writes: bool) -> Any:
         pwsh = await self.find_pwsh()
@@ -407,7 +422,7 @@ class Services:
                 await asyncio.to_thread(_unpack, file, part)
                 if f.get("inner"):
                     (part / f["inner"]).replace(inner)
-                    part.rmdir()
+                    await asyncio.to_thread(shutil.rmtree, part)
                     inner.replace(part)
                 await self._must([str(part / name), "--version"], env)
             part.replace(to)

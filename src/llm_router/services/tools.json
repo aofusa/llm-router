@@ -8,6 +8,9 @@
    "dotnet",
    "pwsh",
    "ntn"
+  ],
+  "aws": [
+   "aws"
   ]
  },
  "tools": {
@@ -78,6 +81,25 @@
      "bytes": 6612453,
      "hash": "04831ec267c1113a8653ee2e265d63b6d31ae660b670d7d2d3efadfd74a58a02",
      "inner": "ntn-aarch64-unknown-linux-musl"
+    }
+   }
+  },
+  "aws": {
+   "title": "AWS CLI",
+   "version": "2.44.8",
+   "from": "AWS",
+   "files": {
+    "linux-x64": {
+     "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.8.zip",
+     "bytes": 80830825,
+     "hash": "26bcf80dd4a42ea441b4d0e6a993bc517814e4aa2af56d9b943996148cbeae32",
+     "inner": "aws/dist"
+    },
+    "linux-arm64": {
+     "url": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.8.zip",
+     "bytes": 78284785,
+     "hash": "6310548fa94e90bfa2a789495d841076a5997ae484ede67dca89c7e649a8e348",
+     "inner": "aws/dist"
     }
    }
   }

@@ -78,6 +78,8 @@ class ServiceSettings(BaseModel):
     enabled: bool = False
     slack: bool = False
     notion: bool = False
+    # AWS の操作(FEAT-044)
+    aws: bool = False
     # PowerShell 7 の場所。空なら自動で探す
     pwsh: str = ""
 

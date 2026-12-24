@@ -438,6 +438,16 @@ class Engine:
         self.spawn(self._watch_shell(pane, pid))
         return pane
 
+    async def open_tool(self, title: str, command: list[str], env: dict[str, str]) -> str:
+        """決めたコマンドだけを端末で実行し、終わったら結果を読めるようにして閉じる。"""
+        pane = f"shell-{new_id()[:8]}"
+        program = ["/bin/sh", "-c", '"$@"; printf "\\n終わりました。Enter で閉じます。"; read -r _', "sh", *command]
+        await self.backend.start(provider=pane, command=program, env=env, cwd=str(self.place.workspace))
+        self.shells[pane] = Shell(pane, title, "")
+        self.emit("panes")
+        self.spawn(self._watch_shell(pane, ""))
+        return pane
+
     async def open_job(self, name: str, program: list[str], env: dict[str, str], cwd: str) -> None:
         """常駐ジョブの端末。終わった後も、閉じるまで画面を読める。"""
         pane = f"job-{name}"

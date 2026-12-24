@@ -12,6 +12,14 @@ const LINKS = {
     help: 'アプリの「OAuth & Permissions」で、User Token Scopes に下の権限を足してインストールし、User OAuth Token(xoxp- で始まるもの)を貼り付けてください。',
     scopes: 'channels:read groups:read im:read mpim:read channels:history groups:history im:history mpim:history users:read users:read.email search:read chat:write reactions:write im:write' },
   notion: { name: 'Notion', url: 'https://www.notion.so/developers/tokens', page: 'Notion の開発者ページ', prefix: 'ntn_', help: '「Notion API」を選んで個人用アクセストークン(ntn_ で始まるもの)を作り、貼り付けてください。' },
+  aws: { name: 'AWS' },
+};
+const AWS = { login: 'IAM ユーザーでログイン(aws login)', sso: 'IAM Identity Center', role: 'サーバに付けたロール(EC2・ECS)', key: 'アクセスキー' };
+const AWS_HELP = {
+  login: '表示された URL を手元のブラウザで開き、コードを端末に貼り付けます。最長 12 時間で入り直しになります。IAM ユーザーに SignInLocalDevelopmentAccess の権限が要ります。',
+  sso: '端末で開始 URL などを答え、ブラウザで承認します。',
+  role: 'サーバに保存するものはありません。無人の実行に向いています。',
+  key: '期限がないので、ほかの方法が使えないときだけにしてください。サーバのファイルに保管します。',
 };
 const STEP = { '': '待っています', download: '取得しています', check: '確かめています', install: '入れています', done: '完了' };
 const mb = (n) => `${Math.max(1, Math.round(n / 1e6))}MB`;
@@ -29,12 +37,13 @@ function connect(id, link, st, set, update) {
       el('div', { class: 'buttons' }, el('button', { onclick: run(() => rpc('services.setup.stop')) }, '止める'))];
   }
   if (missing.length) {
-    if (!st.can_setup) return [el('p', {}, `この端末では自動で入れられません。PowerShell 7.6 以上${id === 'notion' ? 'と Notion CLI(ntn)' : ''}を入れてから、もう一度開いてください。`), el('div', { class: 'buttons' }, cancel)];
+    if (!st.can_setup) return [el('p', {}, `この端末では自動で入れられません。${{ slack: 'PowerShell 7.6 以上', notion: 'PowerShell 7.6 以上と Notion CLI(ntn)', aws: 'AWS CLI' }[id]}を入れてから、もう一度開いてください。`), el('div', { class: 'buttons' }, cancel)];
     return [failed, el('p', {}, '次のものを入れます。このアプリのデータフォルダの中だけに置き、ほかのアプリや OS の設定は変えません。'),
       el('ul', { class: 'steps' }, missing.map((t) => el('li', {}, el('span', { class: 'grow' }, `${t.title} ${t.version}`), el('span', { class: 'dim' }, `${t.from} から ${mb(t.total)}`)))),
       el('p', { class: 'dim' }, `置き場所: ${st.folder}`),
       el('div', { class: 'buttons' }, el('button', { class: 'primary', onclick: run(async () => update(await rpc('services.setup', { service: id }))) }, failed ? 'もう一度試す' : `インストールする(${mb(missing.reduce((n, t) => n + t.total, 0))})`), cancel)];
   }
+  if (id === 'aws') return awsForm(st, update, cancel);
   const token = el('input', { type: 'password', autocomplete: 'off', placeholder: `${link.prefix}…` });
   return [el('p', {}, link.help), link.scopes ? el('pre', {}, link.scopes) : null,
     el('div', { class: 'buttons' }, el('button', { onclick: () => openUrl(link.url) }, `${link.page}を開く`), link.scopes ? el('button', { class: 'quiet', onclick: (e) => navigator.clipboard.writeText(link.scopes).then(() => { e.target.textContent = 'コピーしました'; }) }, '権限をコピー') : null),
@@ -47,6 +56,27 @@ function connect(id, link, st, set, update) {
       note = `${link.name} に ${account} として接続しました`;
       draw();
     }) }, '接続する'), cancel)];
+}
+
+/** AWS への入り方。操作できる範囲は IAM の側で決める。 */
+function awsForm(st, update, cancel) {
+  const f = { method: 'login', region: 'ap-northeast-1', role_arn: '', ...st.aws }, body = el('div');
+  const put = (k, props = {}) => text(f[k] ?? '', (v) => { f[k] = v; }, { oninput: (e) => { f[k] = e.target.value; }, ...props });
+  const show = () => body.replaceChildren(...[
+    row('入り方', choice(f.method, AWS, (v) => { f.method = v; show(); }), AWS_HELP[f.method]),
+    row('リージョン', put('region')),
+    ...(f.method === 'key' ? [row('アクセスキー ID', put('key_id', { autocomplete: 'off' })), row('シークレットアクセスキー', put('secret', { type: 'password', autocomplete: 'off' }))] : []),
+    row('引き受けるロール(任意)', put('role_arn', { placeholder: 'arn:aws:iam::123456789012:role/名前' }), '権限を絞ったロールを使うことをお勧めします。最初は ReadOnlyAccess が安全です。'),
+  ]);
+  show();
+  return [el('p', {}, 'あなたの IAM の権限で操作します。一覧や状態の確認はそのまま行い、変更は毎回、内容を見て承認するまで送りません。'), body,
+    el('div', { class: 'buttons' }, el('button', { class: 'primary', onclick: run(async () => {
+      const v = await rpc('services.aws.save', f);
+      joining = '';
+      note = f.method === 'login' || f.method === 'sso' ? '端末の表示に従ってログインし、終わったら「接続を試す」を押してください。' : '登録しました。「接続を試す」で確かめてください。';
+      update(v);
+      if (f.method === 'login' || f.method === 'sso') terminal.open((await rpc('services.aws.login')).pane_id);
+    }) }, '登録する'), cancel)];
 }
 
 // 自由なシェルと任意の場所を使えるか(Web 版の一般の利用者だけ使えない)
@@ -180,22 +210,23 @@ const views = {
       row('使う', check(c.enabled, (enabled) => { joining = ''; set({ enabled }); }), '読んだ内容は LLM のサービスに送られます。外部の内容を読んだ会話では、設定に関係なく、コマンドの実行も毎回確認します。'),
       !c.enabled ? null : [
         S.settings.commands?.enabled && !S.settings.commands.approve ? el('p', { class: 'state rate_limited' }, '「コマンド実行」が確認なしになっています。実行されたコマンドはトークンを読めるので、「実行の前に確認する」をオンにすることをお勧めします。') : null,
-        ...Object.entries(LINKS).map(([id, link]) => {
+        ...Object.entries(LINKS).filter(([id]) => st.missing[id]).map(([id, link]) => {
           const ready = st.tokens[id] && !st.missing[id].length;
           return el('section', { class: 'svc', 'data-service': id }, el('header', {}, el('h3', {}, link.name),
-            el('span', { class: `state ${ready ? 'ready' : ''}` }, ready ? (st.accounts[id] ? `接続済み(${st.accounts[id]})` : 'トークンを保存済み') : '未設定')),
+            el('span', { class: `state ${ready ? 'ready' : ''}` }, ready ? (st.accounts[id] ? `接続済み(${st.accounts[id]})` : id === 'aws' ? '登録済み' : 'トークンを保存済み') : '未設定')),
           joining === id ? connect(id, link, st, set, update) : ready ? [
             row('使う', check(c[id], (on) => set({ [id]: on }))),
             el('div', { class: 'buttons' },
-              el('button', { onclick: run(async () => { note = `${link.name}: ${(await rpc('services.test', { service: id })).account} として接続できました`; draw(); }) }, '接続を試す'),
-              el('button', { onclick: () => { joining = id; note = ''; draw(); } }, 'トークンを変える'),
+              el('button', { onclick: run(async () => { const { account } = await rpc('services.test', { service: id }); if (id === 'aws' && !c.aws) await set({ aws: true }); note = `${link.name}: ${account} として接続できました`; update(await rpc('services.status')); }) }, '接続を試す'),
+              id === 'aws' && ['login', 'sso'].includes(st.aws.method) ? el('button', { onclick: run(async () => terminal.open((await rpc('services.aws.login')).pane_id)) }, '入り直す') : null,
+              el('button', { onclick: () => { joining = id; note = ''; draw(); } }, id === 'aws' ? '登録を変える' : 'トークンを変える'),
               el('button', { class: 'quiet danger', onclick: run(async () => { await set({ [id]: false }); note = `${link.name} との連携を解除しました`; update(await rpc('services.token', { service: id, token: '' })); }) }, '解除する'))]
             : el('div', { class: 'buttons' }, el('button', { class: 'primary', disabled: st.setup?.running, onclick: () => { joining = id; note = ''; draw(); } }, '連携する')));
         }),
         el('h2', {}, '道具'), el('p', { class: 'dim' }, st.pwsh ? `PowerShell: ${st.pwsh}` : st.error),
         row('PowerShell 7 の場所', text(c.pwsh, (pwsh) => set({ pwsh }), { placeholder: '自動で探す' }), '空なら「連携する」で入れたものを使います。'),
         st.can_setup ? el('div', { class: 'buttons' }, el('button', { class: 'quiet danger', disabled: st.setup?.running, onclick: run(async () => {
-          if (!(await confirmBox('入れた道具を削除しますか?', `${st.folder} にある .NET SDK・PowerShell・Notion CLI を消します。もう一度使うときは入れ直しになります。`, '削除する', true))) return;
+          if (!(await confirmBox('入れた道具を削除しますか?', `${st.folder} に入れた道具をすべて消します。もう一度使うときは入れ直しになります。`, '削除する', true))) return;
           update(await rpc('services.tools.remove'));
         }) }, '入れた道具を削除する')) : null]];
   },

@@ -182,6 +182,11 @@ async def call(e: Engine, name: str, a: dict[str, Any]) -> Any:
             return await e.services.connect(_need(a, "service"), _need(a, "token"))
         case "services.test":
             return await e.services.test(_need(a, "service"))
+        case "services.aws.save":
+            await e.services.save_aws(a)
+            return e.services.status()
+        case "services.aws.login":
+            return {"pane_id": await e.services.login_aws()}
         case "services.token":
             e.services.set_token(_need(a, "service"), str(a.get("token") or ""))
             return e.services.status()

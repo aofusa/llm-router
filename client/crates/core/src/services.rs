@@ -230,6 +230,13 @@ impl Engine {
         Some(own).filter(|p| p.is_file()).or_else(|| self.on_path("ntn")).context("Notion の CLI(ntn)が見つかりません。設定の「外部サービス」で準備してください")
     }
 
+    /// .NET は、読み込んだ部品の目印を ProgramData の下(全員で共有する場所)に置く。起動の間だけ、データフォルダの中へ向ける。
+    pub(crate) fn pwsh_env(&self) -> Result<Vec<(String, String)>> {
+        let p = self.service_dir().join("home").join("programdata");
+        std::fs::create_dir_all(&p)?;
+        Ok(if cfg!(windows) { vec![("ProgramData".into(), p.to_string_lossy().into_owned())] } else { vec![] })
+    }
+
     /// 道具が設定やキャッシュを利用者のフォルダに作らないよう、置き場所をデータフォルダの中に向ける。
     fn service_env(&self) -> Result<Vec<(String, String)>> {
         let home = self.service_dir().join("home");
@@ -242,11 +249,10 @@ impl Engine {
         put("NOTION_HOME", home.join("notion"))?;
         put("LOCALAPPDATA", home.join("local"))?;
         put("APPDATA", home.join("roaming"))?;
-        // .NET は、読み込んだ部品の目印をここの下(全員で共有する場所)に置く
-        put("ProgramData", home.join("programdata"))?;
         for k in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"] {
             put(k, home.join(k))?;
         }
+        v.extend(self.pwsh_env()?);
         v.push(("PSModuleAnalysisCachePath".into(), home.join("ModuleAnalysisCache").to_string_lossy().into_owned()));
         v.extend([("POWERSHELL_TELEMETRY_OPTOUT", "1"), ("POWERSHELL_UPDATECHECK", "Off"), ("NO_COLOR", "1")].map(|(k, x)| (k.to_string(), x.to_string())));
         Ok(v)
