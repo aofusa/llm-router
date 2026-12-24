@@ -155,7 +155,7 @@ async function main() {
   });
   await step('設定の全項目を開く', async () => {
     const seen = [];
-    for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'commands', 'look', 'audit', 'about']) {
+    for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'commands', 'accounts', 'look', 'audit', 'about']) {
       showSettings(t);
       await sleep(150);
       check(document.querySelectorAll('#settings [aria-selected=true]').length === 1, '選んだタブが強調されていない');

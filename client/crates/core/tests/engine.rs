@@ -534,3 +534,144 @@ fn commands_can_wait_for_the_user_and_be_delegated() {
     assert!(m.content.contains("cannot delegate further"), "{}", m.content);
     assert_eq!(t.request("0005-e", "task", json!({ "task": "[limit:mock-b] だめ", "timeout_sec": 30 }))["status"], "failed");
 }
+
+// ---- 外部サービスの操作(FEAT-041) ----
+
+impl T {
+    fn services(&self, change: Value) {
+        let mut s = self.call("settings.get", &json!({})).unwrap();
+        for (k, v) in change.as_object().unwrap() {
+            s["services"][k] = v.clone();
+        }
+        self.call("settings.set", &json!({ "settings": s })).unwrap();
+    }
+    /// 模擬の PowerShell とトークンを用意して、連携をオンにする。
+    fn services_on(&self) {
+        let dir = self.workspace().parent().unwrap().to_path_buf();
+        let to = dir.join(format!("pwsh-mock{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(&self.settings().providers[0].command, &to).unwrap();
+        self.call("services.token", &json!({ "service": "slack", "token": "xoxp-test" })).unwrap();
+        self.services(json!({ "enabled": true, "slack": true, "pwsh": to }));
+        self.until("受付の開始", || self.handoff().join("GUIDE.md").exists().then_some(()));
+    }
+    fn sent(&self) -> String {
+        std::fs::read_to_string(self.workspace().parent().unwrap().join("sent.log")).unwrap_or_default()
+    }
+    fn answer(&self, id: &str, key: &str) -> ac_core::engine::Approval {
+        let a = self.until("承認", || self.approvals().pop());
+        self.call("chat.approve", &json!({ "conversation_id": a.conversation_id, "approval_id": a.id, "key": key })).unwrap();
+        self.until(id, || self.approvals().iter().all(|x| x.id != a.id).then_some(()));
+        a
+    }
+}
+
+#[test]
+fn services_work_without_commands_and_tell_what_is_missing() {
+    let t = setup(&[]);
+    assert!(!t.settings().services.enabled);
+    assert!(t.call("services.token", &json!({ "service": "slack", "token": "xoxb-bot" })).is_err(), "ボット用のトークンは受け取らない");
+    t.services_on();
+    let c = t.conv();
+    t.ask(&c, "x");
+    assert!(t.screen_of(&c).contains(" note"), "案内が渡っていない");
+    let guide = std::fs::read_to_string(t.handoff().join("GUIDE.md")).unwrap();
+    assert!(guide.contains("Send-SlackMessage") && !guide.contains("npm test"), "{guide}");
+    let r = t.request("0001-a", "run", json!({ "script": "touch ran" }));
+    assert!(r["status"] == "rejected" && r["summary"].as_str().unwrap().contains("turned off"), "{r}");
+    for (id, name, args, why) in [
+        ("0002-b", "Remove-Item", json!({}), "unknown command"),
+        ("0003-c", "Get-NotionPage", json!({ "Id": "x" }), "Notion is turned off"),
+        ("0004-d", "Get-SlackMessage", json!("x"), "args must be"),
+    ] {
+        let r = t.request(id, "service", json!({ "command": name, "args": args }));
+        assert!(r["status"] == "rejected" && r["summary"].as_str().unwrap().contains(why), "{r}");
+    }
+    let r = t.request("0005-e", "service", json!({ "command": "Get-SlackMessage", "args": { "Channel": "C1" } }));
+    assert!(r["status"] == "done" && r["stdout_tail"].as_str().unwrap().contains("外部の文章"), "{r}");
+    // トークンは、エラーに混ざっても外へ出さない
+    t.call("services.token", &json!({ "service": "slack", "token": "xoxp-secret" })).unwrap();
+    let r = t.request("0006-f", "service", json!({ "command": "Get-SlackMessage", "args": { "Channel": "C1" } }));
+    assert!(r["status"] == "failed" && r["summary"] == "invalid_auth ***", "{r}");
+    t.call("services.token", &json!({ "service": "slack", "token": "" })).unwrap();
+    let r = t.request("0007-g", "service", json!({ "command": "Get-SlackMessage", "args": { "Channel": "C1" } }));
+    assert!(r["summary"].as_str().unwrap().contains("トークンが設定されていません"), "{r}");
+    assert!(!t.store.audit_list(200).unwrap().iter().any(|a| a.to_string().contains("xoxp-")));
+    // コマンド実行もオンにすると、案内が両方になる
+    t.commands(json!({ "enabled": true }));
+    t.until("案内", || std::fs::read_to_string(t.handoff().join("GUIDE.md")).ok().filter(|g| g.contains("npm test") && g.contains("Send-SlackMessage") && g.contains("pwsh")));
+}
+
+#[test]
+fn service_writes_send_only_what_the_user_approved() {
+    let t = setup(&[]);
+    t.services_on();
+    let c = t.conv();
+    t.ask(&c, "x");
+    let args = json!({ "Channel": "#general", "Text": "本文\n\"全文\" 😀" });
+    t.put("0001-a", "service", json!({ "command": "Send-SlackMessage", "args": args }));
+    let a = t.until("承認", || t.approvals().pop());
+    assert_eq!((a.conversation_id.as_str(), &a.input["アカウント"], &a.input["宛先"], &a.input["Text"]), (c.as_str(), &json!("taro @ Example"), &json!("#general"), &args["Text"]));
+    // 承認の前には送らず、待っている間に依頼ファイルが変わっても影響しない
+    assert_eq!(t.sent(), "");
+    std::fs::write(t.handoff().join("active/0001-a.json"), "{}").unwrap();
+    t.answer("0001-a", "1");
+    assert_eq!(t.result("0001-a")["status"], "done");
+    assert_eq!(t.sent().trim(), format!("Send-SlackMessage {}", json!({ "Channel": "C0000001", "Text": args["Text"] })));
+    t.put("0002-b", "service", json!({ "command": "Send-SlackMessage", "args": args }));
+    t.answer("0002-b", "2");
+    assert_eq!(t.result("0002-b")["status"], "rejected");
+    assert_eq!(t.sent().lines().count(), 1);
+    t.put("0003-c", "service", json!({ "command": "Send-SlackMessage", "args": { "Channel": "C1", "Text": "lost" } }));
+    t.answer("0003-c", "1");
+    assert_eq!(t.result("0003-c")["status"], "unknown");
+    // オフにすると、待っている承認も終わる
+    t.put("0004-d", "service", json!({ "command": "Send-SlackMessage", "args": args }));
+    t.until("承認", || t.approvals().pop());
+    t.services(json!({ "enabled": false }));
+    t.until("終了", || t.approvals().is_empty().then_some(()));
+    assert_eq!(t.result("0004-d")["status"], "rejected");
+    assert_eq!(t.sent().lines().count(), 2);
+}
+
+#[test]
+fn commands_need_approval_after_reading_outside_text() {
+    let t = setup(&[]);
+    t.commands_on(json!({}));
+    t.services_on();
+    let c = t.conv();
+    t.ask(&c, "x");
+    assert_eq!(t.request("0001-a", "run", json!({ "script": "echo a" }))["status"], "done");
+    assert_eq!(t.request("0002-b", "service", json!({ "command": "Get-SlackMessage", "args": { "Channel": "C1" } }))["status"], "done");
+    t.put("0003-c", "run", json!({ "script": "touch ran" }));
+    let a = t.until("承認", || t.approvals().pop());
+    assert!(a.input["script"] == "touch ran" && !t.workspace().join("ran").exists());
+    t.answer("0003-c", "2");
+    assert_eq!(t.result("0003-c")["status"], "rejected");
+    // 読んでいない会話には影響しない
+    let other = t.conv();
+    t.ask(&other, "y");
+    assert_eq!(t.request("0004-d", "run", json!({ "script": "echo b" }))["status"], "done");
+}
+
+/// 本物の PowerShell 7 が要る。環境変数 AC_TEST_PWSH で場所を渡す。
+#[test]
+fn pwsh_scripts_use_services_through_the_app() {
+    let Ok(real) = std::env::var("AC_TEST_PWSH") else { return eprintln!("AC_TEST_PWSH がないので省略") };
+    let t = setup(&[("AC_TEST_PWSH", &real)]);
+    t.commands_on(json!({}));
+    t.services_on();
+    let c = t.conv();
+    t.ask(&c, "x");
+    let r = t.request("0001-a", "run", json!({ "shell": "pwsh", "script": "\"$($PSVersionTable.PSVersion.Major) 日本語 😀\"\n(Get-SlackMessage -Channel C9).Text\nmkdir sub | Out-Null; cd sub", "timeout_sec": 60 }));
+    assert!(r["status"] == "done" && r["stdout_tail"].as_str().unwrap().contains("7 日本語 😀") && r["stdout_tail"].as_str().unwrap().contains("外部の文章") && r["cwd_after"].as_str().unwrap().ends_with("sub"), "{r}");
+    // 読んだ後なので run も確認する。中の書き込みは別に確認し、その間は制限時間に数えない
+    t.put("0002-b", "run", json!({ "shell": "pwsh", "script": "(Send-SlackMessage C9 '本文').Time\nSend-SlackMessage C9 '断る分'", "timeout_sec": 12 }));
+    assert_eq!(t.answer("0002-b", "1").tool, "コマンドの実行");
+    t.until("書き込みの承認", || t.approvals().pop());
+    std::thread::sleep(Duration::from_secs(13));
+    assert_eq!(t.answer("0002-b", "1").tool, "Slackへの書き込み");
+    t.answer("0002-b", "2");
+    let r = t.result("0002-b");
+    assert!(r["status"] == "failed" && r["stdout_tail"].as_str().unwrap().contains("1.2") && r["stderr_tail"].as_str().unwrap().contains("not approved"), "{r}");
+    assert_eq!(t.sent().lines().count(), 1);
+}

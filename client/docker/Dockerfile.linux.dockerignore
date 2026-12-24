@@ -8,4 +8,5 @@
 !client/contracts
 !client/models/functiongemma-270m-it-q8_0.gguf
 !src/llm_router/web/static/ui
+!src/llm_router/services
 client/src-tauri/gen

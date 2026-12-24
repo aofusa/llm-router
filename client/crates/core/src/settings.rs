@@ -63,6 +63,17 @@ impl Default for CommandSettings {
     }
 }
 
+/// 外部サービスの操作(FEAT-041)。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ServiceSettings {
+    pub enabled: bool,
+    pub slack: bool,
+    pub notion: bool,
+    /// PowerShell 7 の場所。空なら自動で探す。
+    pub pwsh: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -88,6 +99,7 @@ pub struct Settings {
     pub theme: String,
     pub send_with_enter: bool,
     pub commands: CommandSettings,
+    pub services: ServiceSettings,
 }
 
 impl Default for Settings {
@@ -109,6 +121,7 @@ impl Default for Settings {
             theme: "system".into(),
             send_with_enter: true,
             commands: CommandSettings::default(),
+            services: ServiceSettings::default(),
         }
     }
 }
@@ -151,6 +164,9 @@ impl Settings {
             if !dir.is_empty() && !std::path::Path::new(dir).is_dir() {
                 return Err(format!("作業フォルダが見つかりません: {dir}"));
             }
+        }
+        if !self.services.pwsh.is_empty() && !std::path::Path::new(&self.services.pwsh).is_file() {
+            return Err(format!("PowerShell が見つかりません: {}", self.services.pwsh));
         }
         let px = &self.proxy;
         if matches!(px.mode, ProxyMode::Http | ProxyMode::Socks5) {

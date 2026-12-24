@@ -3,7 +3,7 @@ import { $, el, time } from './dom.js';
 import * as terminal from './terminal.js';
 import { S, stateText, login, load, openConversation } from './app.js';
 
-const TABS = { services: 'サービス', connectors: '連携', mcp: 'MCP', proxy: 'プロキシ', chat: '会話と承認', commands: 'コマンド実行', look: '表示と履歴', audit: '操作の記録', account: 'アカウント', about: 'このアプリ' };
+const TABS = { services: 'サービス', connectors: '連携', mcp: 'MCP', proxy: 'プロキシ', chat: '会話と承認', commands: 'コマンド実行', accounts: '外部サービス', look: '表示と履歴', audit: '操作の記録', account: 'アカウント', about: 'このアプリ' };
 let tab = 'services', draft, note = '';
 
 // 自由なシェルと任意の場所を使えるか(Web 版の一般の利用者だけ使えない)
@@ -130,6 +130,29 @@ const views = {
         row('知らせるまでの秒数', number(c.notify_after_sec, (notify_after_sec) => set({ notify_after_sec })), 'これより長くかかった依頼だけ知らせます。'),
         row('作業を任せるサービス', choice(c.task_provider, { '': '依頼元と別のサービス', ...others }, (task_provider) => set({ task_provider })))]];
   },
+  accounts() {
+    const c = draft.services, st = S.info.services, set = (change) => save({ services: { ...c, ...change } });
+    const refresh = async () => { S.info.services = await rpc('services.status'); draw(); };
+    const service = (id, name, help) => {
+      let value = '';
+      return el('section', { class: 'svc' }, el('header', {}, el('h3', {}, name), el('span', { class: `state ${st.tokens[id] ? 'ready' : ''}` }, st.tokens[id] ? 'トークンを保存済み' : 'トークンがありません')),
+        row('使う', check(c[id], (on) => set({ [id]: on }))),
+        row('トークン', el('input', { type: 'password', autocomplete: 'off', placeholder: st.tokens[id] ? '保存済み(変えるときだけ入力)' : '', onchange: (e) => { value = e.target.value; } }), help),
+        el('div', { style: 'display:flex;gap:8px;margin-top:12px' },
+          el('button', { onclick: run(async () => { if (!value) throw new Error('トークンを入力してください'); S.info.services = await rpc('services.token', { service: id, token: value }); note = `${name} のトークンを保存しました`; draw(); }) }, '保存する'),
+          st.tokens[id] ? el('button', { onclick: run(async () => { note = `${name}: ${(await rpc('services.test', { service: id })).account} として接続できました`; draw(); }) }, '接続を試す') : null,
+          st.tokens[id] ? el('button', { class: 'quiet danger', onclick: run(async () => { S.info.services = await rpc('services.token', { service: id, token: '' }); note = `${name} のトークンを削除しました`; draw(); }) }, 'トークンを削除') : null));
+    };
+    return [el('h2', {}, '外部サービス'), el('p', { class: 'dim' }, 'あなたのアカウントで Slack や Notion を操作します。投稿や編集は、宛先と全文を見て承認するまで送りません。オフの間は何も動きません。'),
+      row('使う', check(c.enabled, (enabled) => set({ enabled })), '読んだ内容は LLM のサービスに送られます。外部の内容を読んだ会話では、設定に関係なく、コマンドの実行も毎回確認します。'),
+      !c.enabled ? null : [el('h2', {}, '道具'), el('p', st.error ? { class: 'state failed' } : { class: 'dim' }, st.error || `PowerShell: ${st.pwsh}`), el('p', { class: 'dim' }, `Notion の CLI: ${st.ntn || '見つかりません'}`),
+        el('div', { style: 'display:flex;gap:8px' },
+          st.can_setup ? el('button', { onclick: run(async () => { const r = await rpc('services.setup'); note = '端末で準備しています。done と出たら「状態を確認する」を押してください'; draw(); terminal.open(r.pane_id); }) }, '準備する') : null,
+          el('button', { onclick: run(refresh) }, '状態を確認する')),
+        row('PowerShell 7 の場所', text(c.pwsh, (pwsh) => set({ pwsh }), { placeholder: '自動で探す' }), '「準備する」は、公式の配布元から PowerShell 7.6 と Notion の CLI を、このアプリのデータフォルダの中に置きます。'),
+        service('slack', 'Slack', 'Slack アプリの「OAuth & Permissions」にある User OAuth Token(xoxp- で始まるもの)。この端末に暗号化して保管します。'),
+        service('notion', 'Notion', 'Notion の開発者ページで作る個人用アクセストークン(ntn_ で始まるもの)。この端末に暗号化して保管します。')]];
+  },
   look() {
     return [el('h2', {}, '表示'), row('外観', choice(draft.theme, { system: 'OS に合わせる', light: '明るい', dark: '暗い' }, (v) => save({ theme: v }))),
       row('Enter で送信', check(draft.send_with_enter, (v) => save({ send_with_enter: v })), 'オフのときは Ctrl+Enter(Mac は ⌘+Enter)で送信します。'),
@@ -137,7 +160,7 @@ const views = {
   },
   audit() {
     const body = el('tbody');
-    rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更', cli: 'コマンドからの操作', command: 'コマンドの実行' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
+    rpc('audit.list').then((list) => body.replaceChildren(...(list.length ? list.map((a) => el('tr', {}, el('td', {}, time(a.at)), el('td', {}, title(a.provider)), el('td', {}, { approval: '承認への回答', approval_requested: '承認の要求', external_write: '外部への書き込み', mcp: 'MCP の変更', cli: 'コマンドからの操作', command: 'コマンドの実行', service_read: '外部サービスの閲覧', service_token: 'トークンの変更' }[a.action] ?? a.action), el('td', { class: 'cmd' }, a.detail))) : [el('tr', {}, el('td', { class: 'dim' }, 'まだ記録はありません。'))])));
     return [el('h2', {}, '操作の記録'), el('p', { class: 'dim' }, '外部サービスへの書き込みと承認の記録です。新しい順に 200 件まで表示します。'), el('table', { class: 'plain' }, body)];
   },
   account() {
@@ -170,7 +193,7 @@ const views = {
 
 function draw() {
   if (root.hidden) return;
-  const tabs = Object.entries(TABS).filter(([k]) => (k !== 'account' || !desktop) && (k !== 'commands' || S.info.commands)).map(([k, l]) => el('button', { class: 'quiet', role: 'tab', 'aria-selected': k === tab, onclick: () => { tab = k; note = ''; draft = structuredClone(S.settings); draw(); } }, l));
+  const tabs = Object.entries(TABS).filter(([k]) => (k !== 'account' || !desktop) && (k !== 'commands' || S.info.commands) && (k !== 'accounts' || S.info.services)).map(([k, l]) => el('button', { class: 'quiet', role: 'tab', 'aria-selected': k === tab, onclick: () => { tab = k; note = ''; draft = structuredClone(S.settings); draw(); } }, l));
   root.replaceChildren(el('div', { class: 'wrap' }, el('div', { class: 'top' }, el('h1', { class: 'grow' }, '設定'), el('button', { onclick: close }, '会話に戻る')), el('nav', { role: 'tablist' }, tabs),
     el('p', { role: 'status', class: 'dim', style: 'min-height:26px' }, note), ...views[tab]().flat().filter(Boolean)));
 }
