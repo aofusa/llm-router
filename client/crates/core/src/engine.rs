@@ -131,6 +131,7 @@ pub struct Engine {
     pub(crate) viewers: Mutex<HashMap<String, Arc<AtomicBool>>>,
     closing: AtomicBool,
     pub(crate) dispatcher: crate::dispatch::Dispatcher,
+    pub(crate) services: crate::services::Services,
 }
 
 impl Engine {
@@ -157,6 +158,7 @@ impl Engine {
             viewers: Mutex::default(),
             closing: AtomicBool::new(false),
             dispatcher: Default::default(),
+            services: Default::default(),
             opts,
         });
         std::fs::create_dir_all(e.attachments_dir())?;
@@ -428,7 +430,7 @@ impl Engine {
     fn launch_key(&self, command: &str, model: &str, effort: &str, cwd: &Path, add_dirs: &[String], auto: bool) -> String {
         let s = self.settings();
         let proxy_on = self.relay.upstream().is_some();
-        format!("{command}|{model}|{effort}|{}|{add_dirs:?}|{}|{}|{proxy_on}|{}|{}|{auto}", cwd.display(), s.permission_mode, s.shell, s.proxy.no_proxy, self.offers_commands(cwd))
+        format!("{command}|{model}|{effort}|{}|{add_dirs:?}|{}|{}|{proxy_on}|{}|{}|{auto}", cwd.display(), s.permission_mode, s.shell, s.proxy.no_proxy, self.request_note(cwd))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -447,7 +449,7 @@ impl Engine {
             settings_file: Some(self.hook_file().to_string_lossy().into()),
             add_dirs: self.add_dirs(conv, &cwd),
             trust_project: own,
-            note: if self.offers_commands(&cwd) { crate::dispatch::NOTE.into() } else { String::new() },
+            note: self.request_note(&cwd),
             auto_approve: self.runs_unattended(conv),
         };
         let key = self.launch_key(command, model, effort, &cwd, &l.add_dirs, l.auto_approve);
@@ -1048,7 +1050,7 @@ impl Engine {
         if self.watch_request_files(conv, &ev) {
             answer = json!({ "hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "allow",
-                "permissionDecisionReason": "ファイル経由のコマンド実行が設定で有効です"
+                "permissionDecisionReason": "依頼ファイルの受け付けが設定で有効です"
             }});
         }
         let turn = self.turns.lock().unwrap().get(conv).cloned().filter(|t| t.sent.load(Ordering::SeqCst));

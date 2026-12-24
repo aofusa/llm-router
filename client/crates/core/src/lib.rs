@@ -7,6 +7,7 @@ pub mod engine;
 mod handoff;
 pub mod proxy;
 mod rpc;
+mod services;
 pub mod settings;
 pub mod store;
 

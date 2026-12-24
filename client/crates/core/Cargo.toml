@@ -17,7 +17,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 base64 = "0.22"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 anyhow.workspace = true

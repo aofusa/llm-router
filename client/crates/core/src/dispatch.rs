@@ -3,6 +3,7 @@
 //! 作業フォルダの `.handoff/queue/<id>.json` に書かれた依頼を実行し、`.handoff/done/<id>.result.json` に結果を返す。
 //! 依頼と結果の形式は ccwork と同じ。端末は tmux ではなくアプリ内のペインを使う。設定がオフの間は何も動かさない。
 use crate::engine::{Approval, SendOptions};
+use crate::services::{self, Answer};
 use crate::settings::CommandSettings;
 use crate::{new_id, now_ms, Engine};
 use ac_providers::{Adapter, HookEvent};
@@ -26,9 +27,11 @@ const TASK_ROTATE: u32 = 100;
 const GUIDE: &str = include_str!("../../../../src/llm_router/web/static/ui/command-guide.md");
 const OWNER: &str = "app-connector";
 /// CLI に渡す指示。Windows の PowerShell を通るので、引用符と改行を含めない。
-pub(crate) const NOTE: &str = "To run shell commands, start servers or delegate work, use the request files described in .handoff/GUIDE.md in the working directory. Read that guide before the first command and follow it.";
+const NOTE: &str = "To run shell commands, start servers or delegate work, use the request files described in .handoff/GUIDE.md in the working directory. Read that guide before the first command and follow it.";
 
 /// 依頼 1 件。項目の型の揺れは ccwork と同じように受け入れる。
+const SERVICE_NOTE: &str = "To read or write the Slack and Notion accounts of the user, use the request files described in .handoff/GUIDE.md in the working directory. Read that guide before the first request and follow it.";
+
 #[derive(Clone, Debug, Default)]
 struct Request {
     id: String,
@@ -47,18 +50,25 @@ struct Request {
     lines: String,
     wait: String,
     reason: String,
+    /// kind=service の操作と引数。
+    command: String,
+    args: Value,
+    /// run の中から出された依頼なら、その run の id。
+    parent: String,
 }
 
 struct Running {
     id: String,
     conversation: String,
     task: bool,
+    service: bool,
     parallel: bool,
     cancel: Arc<AtomicBool>,
 }
 
 struct Waiting {
     approval: Approval,
+    parent: String,
     answer: Option<bool>,
 }
 
@@ -67,6 +77,8 @@ struct State {
     /// 見張りのスレッドが動いているか。
     alive: bool,
     folder: PathBuf,
+    /// 今の設定で書いた案内。
+    guide: String,
     error: String,
     /// 依頼 → それを書いた会話。フックで分かる。
     claims: HashMap<String, String>,
@@ -193,6 +205,9 @@ fn load(body: &str) -> Result<Request, String> {
         lines: s("lines"),
         wait: s("wait_ms"),
         reason: s("reason"),
+        command: s("command"),
+        args: v["args"].clone(),
+        parent: s("parent"),
     })
 }
 
@@ -205,7 +220,8 @@ fn problem(q: &Request, file_id: &str, folder: &Path, root: &Path) -> Option<Str
         "" | "bash" => None,
         "powershell" if cfg!(windows) => None,
         "powershell" => Some("shell=powershell is only available on Windows; use bash".to_string()),
-        _ => Some("shell must be bash or powershell".into()),
+        "pwsh" => None,
+        _ => Some("shell must be bash, powershell or pwsh".into()),
     };
     let named = || (!valid_name(&q.name, 32)).then(|| "name must match ^[a-z0-9][a-z0-9-]{0,31}$".to_string());
     let missing = |v: &str, what: &str| v.trim().is_empty().then(|| format!("{what} is required for kind={}", q.kind));
@@ -217,8 +233,8 @@ fn problem(q: &Request, file_id: &str, folder: &Path, root: &Path) -> Option<Str
         "keys" => named()
             .or_else(|| (q.text.is_empty() && q.keys.is_empty() && !q.enter).then(|| "keys needs text, keys or enter".into()))
             .or_else(|| q.keys.iter().find(|k| key_bytes(k).is_none()).map(|k| format!("invalid key name: {k}"))),
-        "jobs" | "reset-shell" => None,
-        _ => Some("kind must be run, task, job, screen, keys, kill, jobs or reset-shell".into()),
+        "jobs" | "reset-shell" | "service" => None,
+        _ => Some("kind must be run, task, job, screen, keys, kill, jobs, reset-shell or service".into()),
     };
     if found.is_some() {
         return found;
@@ -407,9 +423,25 @@ impl Engine {
         Files { dir: self.dispatcher.state.lock().unwrap().folder.join(".handoff") }
     }
 
-    /// この作業フォルダの CLI に、ファイル経由の実行を案内するか。
-    pub(crate) fn offers_commands(&self, cwd: &Path) -> bool {
-        self.commands().enabled && cwd == self.command_folder()
+    /// 依頼ファイルを受け付けるか。
+    fn accepts_requests(&self) -> bool {
+        let s = self.settings();
+        s.commands.enabled || s.services.enabled
+    }
+
+    /// この作業フォルダの CLI に渡す、依頼ファイルの案内。
+    pub(crate) fn request_note(&self, cwd: &Path) -> String {
+        let s = self.settings();
+        if cwd != self.command_folder() {
+            return String::new();
+        }
+        [(s.commands.enabled, NOTE), (s.services.enabled, SERVICE_NOTE)].into_iter().filter(|x| x.0).map(|x| x.1).collect::<Vec<_>>().join(" ")
+    }
+
+    fn guide(&self) -> String {
+        let s = self.settings();
+        let parts = [(s.commands.enabled, GUIDE), (s.services.enabled, services::GUIDE), (s.commands.enabled && s.services.enabled, services::PWSH_GUIDE)];
+        parts.into_iter().filter(|x| x.0).map(|x| x.1).collect::<Vec<_>>().join("\n")
     }
 
     pub(crate) fn task_conversation(&self) -> Option<String> {
@@ -422,13 +454,13 @@ impl Engine {
 
     /// 画面に出す状態。
     pub(crate) fn command_status(&self) -> Value {
-        let on = self.commands().enabled;
+        let on = self.accepts_requests();
         json!({ "folder": self.command_folder(), "error": if on { self.dispatcher.state.lock().unwrap().error.clone() } else { String::new() } })
     }
 
     /// 設定がオンなら見張りを始める。オフになると、見張りは自分で終わる。
     pub(crate) fn start_dispatcher(self: &Arc<Self>) {
-        if !self.commands().enabled || self.is_closing() {
+        if !self.accepts_requests() || self.is_closing() {
             return;
         }
         let mut st = self.dispatcher.state.lock().unwrap();
@@ -439,11 +471,11 @@ impl Engine {
         let weak = Arc::downgrade(self);
         let started = std::thread::Builder::new().name("dispatch".into()).spawn(move || loop {
             let Some(e) = weak.upgrade() else { return };
-            if !e.commands().enabled || e.is_closing() {
+            if !e.accepts_requests() || e.is_closing() {
                 e.stop_dispatcher();
                 // 止めている間にオンへ戻されていたら、そのまま続ける
                 let mut st = e.dispatcher.state.lock().unwrap();
-                st.alive = e.commands().enabled && !e.is_closing();
+                st.alive = e.accepts_requests() && !e.is_closing();
                 if !st.alive {
                     return;
                 }
@@ -492,6 +524,25 @@ impl Engine {
         let t = Instant::now();
         while !self.dispatcher.state.lock().unwrap().running.is_empty() && t.elapsed() < Duration::from_secs(8) {
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// 連携だけを残してコマンド実行をオフにしたとき、実行中のものとジョブを止める。
+    fn stop_commands(&self) {
+        let task = {
+            let mut st = self.dispatcher.state.lock().unwrap();
+            for r in st.running.iter().filter(|r| !r.service) {
+                r.cancel.store(true, Ordering::SeqCst);
+            }
+            st.shells.clear();
+            st.task.take()
+        };
+        if let Some((c, _)) = task {
+            self.stop_turn(&c);
+            self.close_conversation_panes(&c);
+        }
+        for p in self.panes.list().into_iter().filter(|p| p.kind == PaneKind::Job) {
+            self.close_pane(&p.id);
         }
     }
 
@@ -558,7 +609,7 @@ impl Engine {
             });
             w.approval.clone()
         };
-        self.store.audit(&a.conversation_id, &a.provider, "approval", &format!("{}: {}", a.tool, if key == "1" { "実行する" } else { "断る" }))?;
+        self.store.audit(&a.conversation_id, &a.provider, "approval", &format!("{}: {}", a.tool, a.options.iter().find(|o| o.0 == key).map_or("", |o| &o.1)))?;
         self.approval_done(&a);
         Ok(())
     }
@@ -586,21 +637,25 @@ impl Engine {
         if !q.keys.is_empty() {
             input["keys"] = json!(q.keys);
         }
+        drop(st);
+        self.ask_user(q, conversation, "コマンドの実行".into(), input, "この内容を実行しますか?", "実行する");
+        None
+    }
+
+    fn ask_user(&self, q: &Request, conversation: &str, tool: String, input: Value, question: &str, yes: &str) {
         let approval = Approval {
             id: format!("cmd-{}", new_id()),
             conversation_id: conversation.into(),
             pane_id: String::new(),
             provider: self.provider_of(conversation).unwrap_or_default(),
-            tool: "コマンドの実行".into(),
+            tool,
             input,
-            question: "この内容を実行しますか?".into(),
-            options: vec![("1".into(), "実行する".into()), ("2".into(), "断る".into())],
+            question: question.into(),
+            options: vec![("1".into(), yes.into()), ("2".into(), "断る".into())],
         };
-        st.waiting.insert(q.id.clone(), Waiting { approval: approval.clone(), answer: None });
-        drop(st);
+        self.dispatcher.state.lock().unwrap().waiting.insert(q.id.clone(), Waiting { approval: approval.clone(), parent: q.parent.clone(), answer: None });
         let _ = self.store.audit(conversation, &approval.provider, "approval_requested", &format!("{} {}", approval.tool, approval.input));
         self.emit(json!({ "type": "approval", "approval": approval }));
-        None
     }
 
     // ---- 見張り ----
@@ -617,7 +672,7 @@ impl Engine {
         }
         fs::write(&mark, OWNER)?;
         fs::write(dir.join(".gitignore"), "*\n")?;
-        fs::write(dir.join("GUIDE.md"), GUIDE)?;
+        self.write_guide(&dir)?;
         let files = Files { dir: dir.clone() };
         for f in fs::read_dir(dir.join("active"))?.flatten() {
             let p = f.path();
@@ -644,6 +699,13 @@ impl Engine {
         Ok(())
     }
 
+    fn write_guide(&self, dir: &Path) -> Result<()> {
+        let guide = self.guide();
+        fs::write(dir.join("GUIDE.md"), &guide)?;
+        self.dispatcher.state.lock().unwrap().guide = guide;
+        Ok(())
+    }
+
     fn tell_command_error(&self, error: String) {
         let old = std::mem::replace(&mut self.dispatcher.state.lock().unwrap().error, error.clone());
         if old != error {
@@ -660,6 +722,11 @@ impl Engine {
                 self.stop_dispatcher();
             }
             self.prepare(&folder)?;
+        } else if self.guide() != self.dispatcher.state.lock().unwrap().guide {
+            if !s.enabled {
+                self.stop_commands();
+            }
+            self.write_guide(&folder.join(".handoff"))?;
         }
         self.send_notices(&s);
         let files = self.files();
@@ -687,11 +754,11 @@ impl Engine {
             let claimed = self.dispatcher.state.lock().unwrap().claims.get(&id).cloned();
             // フックのない CLI では依頼元が分からない。任された側からの依頼かもしれないので、応答中は委任を断る
             let unknown = claimed.is_none() && self.task_conversation().is_some_and(|c| self.turns.lock().unwrap().contains_key(&c));
-            let conversation = claimed.or_else(|| self.recent_conversation(&folder)).unwrap_or_default();
+            let owner = |id: &str| self.dispatcher.state.lock().unwrap().running.iter().find(|r| r.id == id && !r.service).map(|r| r.conversation.clone());
             if files.result(&id).exists() || files.at("active", &format!("{id}.json")).exists() {
                 let why = format!("id {id} was already used; choose a new id");
                 files.reject(&file, &id, "", &why, false);
-                self.notice(&conversation, "", format!("[dispatch] request {id} rejected: {why}"));
+                self.notice(&claimed.or_else(|| self.recent_conversation(&folder)).unwrap_or_default(), "", format!("[dispatch] request {id} rejected: {why}"));
                 continue;
             }
             let Ok(body) = fs::read(&file) else { continue };
@@ -703,7 +770,14 @@ impl Engine {
                     continue;
                 }
             };
-            let mut why = problem(&q, &id, &folder, &root);
+            // run の中から出された依頼は、その run の会話のものとして扱う
+            let conversation = claimed.or_else(|| owner(&q.parent)).or_else(|| self.recent_conversation(&folder)).unwrap_or_default();
+            let mut why = problem(&q, &id, &folder, &root).or_else(|| match q.kind.as_str() {
+                "service" if !q.parent.is_empty() && owner(&q.parent).is_none() => Some("the script that made this request has ended".into()),
+                "service" if unknown || self.is_task_conversation(&conversation) => Some("a delegated task cannot use external services".into()),
+                "service" => self.service_problem(&q.command, &q.args),
+                _ => (!s.enabled).then(|| "running commands is turned off in the app settings".into()),
+            });
             if why.is_none() && q.kind == "task" && (unknown || self.is_task_conversation(&conversation)) {
                 why = Some("a delegated task cannot delegate further".into());
             }
@@ -711,13 +785,16 @@ impl Engine {
                 files.reject(&file, &id, &q.kind, &why, true);
                 continue;
             }
-            let queued_kind = matches!(q.kind.as_str(), "run" | "task");
+            let queued_kind = matches!(q.kind.as_str(), "run" | "task" | "service");
+            // 連携は run と別の列にする。run の中から出され、その run が結果を待っていることがある
+            let line = if q.kind == "service" { format!("service {conversation}") } else { conversation.clone() };
             // run と task は会話ごとに順番を守る。ほかは待っている run を追い越せる
-            if queued_kind && (blocked.contains(&conversation) || !self.can_start(&q, &conversation, s.max_parallel)) {
-                blocked.insert(conversation);
+            if queued_kind && (blocked.contains(&line) || !self.can_start(&q, &conversation, s.max_parallel)) {
+                blocked.insert(line);
                 continue;
             }
-            if s.approve && matches!(q.kind.as_str(), "run" | "task" | "job" | "keys") {
+            // 外部の文章を読んだ後は、そこに書かれた指示に従ったものかもしれないので、設定に関係なく確認する
+            if matches!(q.kind.as_str(), "run" | "task" | "job" | "keys") && (s.approve || self.read_outside(&conversation)) {
                 match self.approved(&q, &conversation) {
                     Some(true) => {}
                     Some(false) => {
@@ -725,7 +802,7 @@ impl Engine {
                         continue;
                     }
                     None => {
-                        blocked.insert(conversation);
+                        blocked.insert(line);
                         continue;
                     }
                 }
@@ -740,7 +817,7 @@ impl Engine {
             }
             if queued_kind {
                 if !q.parallel {
-                    blocked.insert(conversation.clone());
+                    blocked.insert(line);
                 }
                 self.start_request(q, conversation, queued, &folder, &root);
             } else {
@@ -758,7 +835,8 @@ impl Engine {
         if q.kind == "task" && st.running.iter().any(|r| r.task) {
             return false;
         }
-        let mut mine = st.running.iter().filter(|r| r.conversation == conversation).peekable();
+        let service = q.kind == "service";
+        let mut mine = st.running.iter().filter(|r| r.conversation == conversation && r.service == service).peekable();
         mine.peek().is_none() || (q.parallel && mine.all(|r| r.parallel) && st.running.len() < max)
     }
 
@@ -770,18 +848,23 @@ impl Engine {
             id: q.id.clone(),
             conversation: conversation.clone(),
             task: q.kind == "task",
+            service: q.kind == "service",
             parallel: q.parallel,
             cancel: cancel.clone(),
         });
         let (me, folder, root) = (self.clone(), folder.to_path_buf(), root.to_path_buf());
         std::thread::spawn(move || {
             let started = now_ms();
-            let r = if q.kind == "run" { me.run_script(&files, &q, &conversation, &cancel, &folder, &root) } else { me.run_task(&files, &q, &conversation, &cancel, &folder, &root) };
+            let r = match q.kind.as_str() {
+                "run" => me.run_script(&files, &q, &conversation, &cancel, &folder, &root),
+                "service" => me.run_service(&files, &q, &conversation, &cancel),
+                _ => me.run_task(&files, &q, &conversation, &cancel, &folder, &root),
+            };
             let d = r.unwrap_or_else(|e| done("error", None, format!("{e:#}")));
             files.finish(&q.id, &q.kind, started, &d);
             me.dispatcher.state.lock().unwrap().running.retain(|r| r.id != q.id);
             let s = me.commands();
-            if s.enabled && s.notify && now_ms() - queued >= s.notify_after_sec as i64 * 1000 {
+            if me.accepts_requests() && s.notify && q.parent.is_empty() && now_ms() - queued >= s.notify_after_sec as i64 * 1000 {
                 let code = d.code.map_or(String::new(), |c| c.to_string());
                 me.notice(&conversation, &q.id, format!("[dispatch] {} finished: status={} exit={code}. Read .handoff/done/{}.result.json and continue.", q.id, d.status, q.id));
             }
@@ -841,10 +924,71 @@ impl Engine {
         v
     }
 
+    /// 外部サービスの操作。書くものは、宛先を調べて利用者に見せ、承認された内容だけを送る。
+    fn run_service(&self, files: &Files, q: &Request, conversation: &str, cancel: &AtomicBool) -> Result<Done> {
+        let (service, writes) = services::command(&q.command).context("知らない操作です")?;
+        let title = services::title(service);
+        let provider = self.provider_of(conversation).unwrap_or_default();
+        let gone = || cancel.load(Ordering::SeqCst) || (!q.parent.is_empty() && !self.dispatcher.state.lock().unwrap().running.iter().any(|r| r.id == q.parent));
+        let mut args = q.args.clone();
+        if writes {
+            let look = match self.call_service(&q.command, &args, true, cancel)? {
+                Answer::Ok(v) => v,
+                Answer::Refused(m) | Answer::Unknown(m) => return Ok(done("failed", Some(1), m)),
+            };
+            args = look["args"].clone();
+            let mut input = json!({ "操作": look["what"], "アカウント": look["account"], "宛先": look["target"] });
+            if let Some(u) = look["url"].as_str().filter(|u| !u.is_empty()) {
+                input["場所"] = u.into();
+            }
+            for (k, v) in args.as_object().into_iter().flatten() {
+                input[k] = v.clone();
+            }
+            self.ask_user(q, conversation, format!("{title}への書き込み"), input, "あなたのアカウントで、この内容を送りますか?", "送る");
+            let ok = loop {
+                let answer = self.dispatcher.state.lock().unwrap().waiting.get(&q.id).map(|w| w.answer);
+                match answer {
+                    Some(Some(a)) => break a,
+                    Some(None) if !gone() => std::thread::sleep(Duration::from_millis(50)),
+                    _ => break false,
+                }
+            };
+            let w = self.dispatcher.state.lock().unwrap().waiting.remove(&q.id);
+            if let Some(w) = w.filter(|w| w.answer.is_none()) {
+                self.approval_done(&w.approval);
+            }
+            if !ok || gone() {
+                return Ok(done("rejected", None, "not approved by the user"));
+            }
+            // 止められても、送り始めたことが残るようにする
+            self.store.audit(conversation, &provider, "external_write", &services::describe(&q.command, &args))?;
+        }
+        // 送り始めた書き込みは途中で止めない
+        let never = AtomicBool::new(false);
+        let answer = self.call_service(&q.command, &args, false, if writes { &never } else { cancel })?;
+        let (d, note) = match answer {
+            Answer::Ok(v) => {
+                // 内容を渡す前に、読んだことを残す(以後のコマンドは確認する)
+                if !writes {
+                    self.store.audit(conversation, &provider, "service_read", &services::describe(&q.command, &args))?;
+                }
+                fs::write(files.at("done", &format!("{}.stdout.txt", q.id)), serde_json::to_vec_pretty(&v)?)?;
+                (done("done", Some(0), ""), "成功".to_string())
+            }
+            Answer::Refused(m) => (done("failed", Some(1), m.clone()), format!("失敗: {m}")),
+            Answer::Unknown(m) => (done("unknown", None, format!("it is not known whether this was sent; check the service before doing anything else: {m}")), format!("結果が不明: {m}")),
+        };
+        if writes {
+            self.store.audit(conversation, &provider, "external_write", &format!("{}: {note}", q.command))?;
+        }
+        Ok(d)
+    }
+
     fn run_script(&self, files: &Files, q: &Request, conversation: &str, cancel: &AtomicBool, folder: &Path, root: &Path) -> Result<Done> {
         let limit = Duration::from_secs(number(&q.timeout, 300, 1, 3600).unwrap_or(300));
-        let bash = q.shell != "powershell";
-        let key = (conversation.to_string(), if bash { "bash" } else { "powershell" }.to_string());
+        let shell = if q.shell.is_empty() { "bash" } else { q.shell.as_str() };
+        let (bash, seven) = (shell == "bash", shell == "pwsh");
+        let key = (conversation.to_string(), shell.to_string());
         let ext = if bash { "sh" } else { "ps1" };
         let [user, wrap, state, place] =
             [format!("{}.user.{ext}", q.id), format!("{}.wrap.{ext}", q.id), format!("{}.state", q.id), format!("{}.cwd", q.id)].map(|n| files.at("active", &n));
@@ -883,7 +1027,10 @@ trap 'exit 143' TERM
             // PowerShell 5.1 は BOM がないと UTF-8 と見なさない
             fs::write(&user, format!("\u{feff}{}", q.script.replace('\n', "\r\n")))?;
             let start = cwd.or_else(|| Some(PathBuf::from(&old)).filter(|p| p.is_dir()));
-            let go = start.map(|c| format!("Set-Location -LiteralPath {}\r\n", ps(&c))).unwrap_or_default();
+            let mut go = start.map(|c| format!("Set-Location -LiteralPath {}\r\n", ps(&c))).unwrap_or_default();
+            if let Some(r) = if seven { self.relay_script()? } else { None } {
+                go += &format!(". {}\r\n", ps(&r));
+            }
             fs::write(
                 &wrap,
                 format!(
@@ -895,20 +1042,22 @@ trap 'exit 143' TERM
                     ps(&place)
                 ),
             )?;
-            cmd = Command::new(powershell());
+            cmd = Command::new(if seven { self.find_pwsh()?.0 } else { powershell() });
             cmd.args(["-NoProfile", "-NonInteractive", "-File"]).arg(&wrap);
         }
         let out = |n: &str| fs::File::create(files.at("done", &format!("{}.{n}.txt", q.id)));
-        cmd.current_dir(folder).envs(self.run_env(&q.id)).stdin(Stdio::null()).stdout(out("stdout")?).stderr(out("stderr")?);
+        cmd.current_dir(folder).envs(self.run_env(&q.id)).env("CCWORK_HANDOFF", &files.dir).stdin(Stdio::null()).stdout(out("stdout")?).stderr(out("stderr")?);
         let (mut child, tree) = Tree::spawn(&mut cmd).inspect_err(|_| clean())?;
-        let start = Instant::now();
+        let mut clock = services::Clock::new();
         let mut asked: Option<Instant> = None;
         let code = loop {
+            // 中から出した書き込みの承認を待つ間は、時間を数えない
+            clock.tick(self.dispatcher.state.lock().unwrap().waiting.values().any(|w| w.parent == q.id && w.answer.is_none()));
             if let Some(s) = child.try_wait()? {
                 break s.code();
             }
             match asked {
-                None if cancel.load(Ordering::SeqCst) || start.elapsed() > limit => {
+                None if cancel.load(Ordering::SeqCst) || clock.used > limit => {
                     tree.terminate();
                     asked = Some(Instant::now());
                 }
@@ -933,7 +1082,7 @@ trap 'exit 143' TERM
         } else {
             done(if code == Some(0) { "done" } else { "failed" }, code.map(i64::from), "")
         };
-        d.extra = json!({ "shell": if bash { "bash" } else { "powershell" }, "cwd_after": after });
+        d.extra = json!({ "shell": shell, "cwd_after": after });
         Ok(d)
     }
 
@@ -1070,10 +1219,10 @@ trap 'exit 143' TERM
         let cwd = if q.cwd.is_empty() { folder.to_path_buf() } else { resolve_cwd(&q.cwd, folder, root).context("cwd is outside the allowed folder")? };
         let files = self.files();
         let text = |p: PathBuf| p.to_string_lossy().into_owned();
-        let program = if q.shell == "powershell" {
+        let program = if matches!(q.shell.as_str(), "powershell" | "pwsh") {
             let f = files.at("jobs", &format!("{}.ps1", q.name));
             fs::write(&f, format!("\u{feff}{}", q.script.replace('\n', "\r\n")))?;
-            vec![text(powershell()), "-NoProfile".into(), "-File".into(), text(f)]
+            vec![text(if q.shell == "pwsh" { self.find_pwsh()?.0 } else { powershell() }), "-NoProfile".into(), "-File".into(), text(f)]
         } else {
             let exe = find_bash(self.opts.path.as_deref()).context("bash was not found (on Windows, install Git for Windows or use shell=powershell)")?;
             let f = files.at("jobs", &format!("{}.sh", q.name));
@@ -1143,6 +1292,6 @@ mod tests {
         assert_eq!(utc(1_798_161_296_000), "2026-12-25T01:14:56Z");
         assert_eq!(key_bytes("C-c").unwrap(), [3]);
         assert_eq!(key_bytes("F5").unwrap(), b"\x1b[15~");
-        assert!(!NOTE.contains(['"', '\'', '\n']));
+        assert!(!format!("{NOTE}{SERVICE_NOTE}").contains(['"', '\'', '\n']));
     }
 }

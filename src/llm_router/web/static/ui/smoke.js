@@ -155,7 +155,7 @@ async function main() {
   });
   await step('設定の全項目を開く', async () => {
     const seen = [];
-    for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'commands', 'look', 'audit', 'about']) {
+    for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'commands', 'accounts', 'look', 'audit', 'about']) {
       showSettings(t);
       await sleep(150);
       check(document.querySelectorAll('#settings [aria-selected=true]').length === 1, '選んだタブが強調されていない');
@@ -175,6 +175,20 @@ async function main() {
     await until('オフ', () => boxes().length === 1 && !S.settings.commands.enabled);
     await openConversation(S.id);
     return text;
+  });
+  await step('アプリが求める承認は、項目ごとに全文を出す', async () => {
+    const set = (change) => rpc('settings.set', { settings: { ...S.settings, commands: { ...S.settings.commands, ...change } } });
+    await set({ enabled: true, approve: true });
+    await sleep(1500);
+    const id = `smoke-${Date.now()}`;
+    await send(`[request] ${JSON.stringify({ id, kind: 'run', script: 'echo 1\nreason: 偽の項目', reason: '本当の理由' })}`);
+    await until('承認', () => $('.approval'));
+    const parts = [...document.querySelectorAll('.approval pre')].map((e) => e.innerText);
+    check(parts.includes('echo 1\nreason: 偽の項目') && parts.includes('本当の理由'), JSON.stringify(parts));
+    document.querySelectorAll('.approval .actions button')[1].click();
+    await settled();
+    await set({ enabled: false, approve: false });
+    return parts;
   });
   await step('横にはみ出さない', () => {
     check(document.documentElement.scrollWidth <= innerWidth, `${document.documentElement.scrollWidth} > ${innerWidth}`);

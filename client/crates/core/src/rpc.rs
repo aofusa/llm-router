@@ -28,6 +28,9 @@ const CLI_OPS: &[(&str, bool)] = &[
     ("proxy.password", true),
     ("mcp.add", true),
     ("mcp.remove", true),
+    // トークンは引数に残るので、コマンドからは受け取らない
+    ("services.status", false),
+    ("services.test", false),
     ("providers.refresh", false),
     ("providers.reset", false),
     ("providers.login", true),
@@ -65,6 +68,7 @@ impl Engine {
                 "approvals": self.approvals(),
                 "workspace": self.workspace(),
                 "commands": self.command_status(),
+                "services": self.service_status(),
                 "proxy_password_set": self.opts.secrets.get().is_some(),
             }),
             "conversations.list" => json!(self.store.conversations()?),
@@ -243,6 +247,13 @@ impl Engine {
                 let t = std::time::Instant::now();
                 proxy::dial(up.as_ref(), "api.anthropic.com", 443)?;
                 json!({ "ms": t.elapsed().as_millis() as u64, "via": up.map_or("直接".into(), |u| format!("{}:{}", u.host, u.port)) })
+            }
+            "services.status" => self.service_status(),
+            "services.setup" => json!({ "pane_id": self.setup_services()? }),
+            "services.test" => self.test_service(need("service")?)?,
+            "services.token" => {
+                self.set_service_token(need("service")?, s("token"))?;
+                self.service_status()
             }
             "audit.list" => json!(self.store.audit_list(200)?),
             _ => bail!("知らない操作です: {name}"),

@@ -8,6 +8,9 @@
 //! `[limit:mock-a]` のように書くと、そのサービスとして起動したときだけ反応する。
 //! 環境変数 MOCK_FAIL=limit|auth で常に失敗、MOCK_NO_HOOKS=1 でフックなし、
 //! MOCK_LOG=フォルダ で受け取った入力を記録する。
+//!
+//! 実行ファイル名が pwsh で始まるときは PowerShell 7 の役をする: worker.ps1 には決まった答えを返し、
+//! ほかのスクリプトは環境変数 AC_TEST_PWSH の本物に渡す。
 use crossterm::terminal;
 use serde_json::{json, Value};
 use std::io::{stdout, Read, Write};
@@ -25,6 +28,38 @@ struct Cli {
     input: String,
     turn: usize,
     keys: Receiver<Key>,
+}
+
+/// 連携の worker.ps1 の代わり。送ったことになる内容を、実行ファイルの隣の sent.log に残す。
+fn pwsh(exe: &std::path::Path) -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("PowerShell 7.6.11");
+        return 0;
+    }
+    if !args.last().is_some_and(|a| a.ends_with("worker.ps1")) {
+        let real = std::env::var("AC_TEST_PWSH").expect("AC_TEST_PWSH");
+        return Command::new(real).args(&args).status().unwrap().code().unwrap_or(1);
+    }
+    let mut body = String::new();
+    std::io::stdin().read_to_string(&mut body).unwrap();
+    let q: Value = serde_json::from_str(&body).unwrap();
+    let (name, a) = (q["command"].as_str().unwrap(), &q["args"]);
+    let answer = if q["token"] != "xoxp-test" {
+        json!({ "ok": false, "error": format!("invalid_auth {}", q["token"].as_str().unwrap_or("")) })
+    } else if name.starts_with("Get-") || name.starts_with("Test-") {
+        json!({ "ok": true, "data": [{ "Text": "外部の文章", "Channel": a["Channel"] }] })
+    } else if q["preview"] == true {
+        let mut fixed = a.clone();
+        fixed["Channel"] = "C0000001".into();
+        json!({ "ok": true, "data": { "account": "taro @ Example", "target": "#general", "what": "投稿", "args": fixed } })
+    } else {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name("sent.log")).unwrap();
+        writeln!(f, "{name} {a}").unwrap();
+        if a["Text"] == "lost" { json!({ "ok": false, "unknown": true, "error": "no response" }) } else { json!({ "ok": true, "data": { "Time": "1.2" } }) }
+    };
+    println!("{answer}");
+    0
 }
 
 fn parse() -> Cli {
@@ -324,6 +359,10 @@ impl Cli {
 }
 
 fn main() {
+    let exe = std::env::current_exe().unwrap();
+    if exe.file_name().is_some_and(|n| n.to_string_lossy().starts_with("pwsh")) {
+        std::process::exit(pwsh(&exe));
+    }
     let mut c = parse();
     let _ = terminal::enable_raw_mode();
     #[cfg(windows)]

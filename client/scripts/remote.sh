@@ -11,7 +11,7 @@ set -a; . "$root/.env"; set +a
 host="$1"; action="$2"; shift 2
 pack() {
   cd "$root/.."
-  git ls-files -co --exclude-standard -- client src/llm_router/web/static/ui LICENSE-MIT LICENSE-APACHE | while IFS= read -r f; do if [ -e "$f" ]; then printf '%s\n' "$f"; fi; done | tar -cf - -T -
+  git ls-files -co --exclude-standard -- client src/llm_router/web/static/ui src/llm_router/services LICENSE-MIT LICENSE-APACHE | while IFS= read -r f; do if [ -e "$f" ]; then printf '%s\n' "$f"; fi; done | tar -cf - -T -
 }
 
 case "$host" in

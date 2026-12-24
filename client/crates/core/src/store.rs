@@ -403,6 +403,9 @@ impl Store {
         )?;
         Ok(())
     }
+    pub fn has_audit(&self, conversation: &str, action: &str) -> Result<bool> {
+        Ok(self.db().query_row("SELECT EXISTS(SELECT 1 FROM audit_log WHERE conversation_id=?1 AND action=?2)", [conversation, action], |r| r.get(0))?)
+    }
     pub fn audit_list(&self, limit: usize) -> Result<Vec<serde_json::Value>> {
         let db = self.db();
         let mut q = db.prepare("SELECT at,conversation_id,provider,action,detail FROM audit_log ORDER BY id DESC LIMIT ?1")?;
