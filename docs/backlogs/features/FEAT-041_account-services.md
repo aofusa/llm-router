@@ -1,33 +1,59 @@
-# FEAT-041 本人のアカウントで外部サービスを操作する(PowerShell、MCP なし)
+# FEAT-041 本人のアカウントで外部サービスを操作する(PowerShell 7、MCP なし)
 
 - ステータス: TODO(設計のみ。実装は指示待ち)
 - 優先度: P1
 - 依存: FEAT-016, FEAT-032, FEAT-039, FEAT-040
 
 ## 概要・背景
-Slack・Notion・SharePoint・Teams・Copilot Studio を、利用者本人のアカウントで LLM に操作させる。MCP は使わず、**PowerShell から各社の CLI・モジュール・API を呼ぶ**。app-connector(Windows)を主とし、llm-router にも同じ仕組みを入れる。
+Slack・Notion・SharePoint・Teams・Copilot Studio を、利用者本人のアカウントで LLM に操作させる。MCP は使わず、**PowerShell 7 から各社の CLI・モジュール・API を呼ぶ**。app-connector(Windows)を主とし、llm-router にも同じ仕組みを入れる。
 
-最初の設計(アプリが API を直接呼ぶ)は、利用者の指示で PowerShell を使う形に改めた。
+設計の経緯(どちらも利用者の指示による):
+1. アプリが API を直接呼ぶ → PowerShell(Windows 付属の 5.1)から呼ぶ
+2. 5.1 → **PowerShell 7 を導入して使う**
+
+## PowerShell 7 の導入
+- 版は **7.6(長期サポート版、2028-11-14 まで)**。2026-12-24 時点の最新は 7.6.11。7.7 のほうが新しいが、長期サポート版ではない。PnP.PowerShell も 7.6 を勧めている。
+- 入れ方は 2 つに対応し、**既定は A** とする。
+
+| | A. ZIP をアプリのフォルダに展開(既定) | B. Windows 全体に導入 |
+|---|---|---|
+| 場所 | `tools/pwsh/` | MSI は `Program Files`、`winget` の既定は MSIX |
+| ほかのアプリや PATH への影響 | なし | ほかの端末からも `pwsh` が使える |
+| 管理者権限 | 不要 | MSI は必要 |
+| 更新 | アプリの「準備する」で入れ替える | 利用者が行う |
+| 削除 | フォルダを消す | アンインストールする |
+
+- A では、公式の GitHub リリースから ZIP を取り、公開されている SHA-256 と照合してから展開する。大きさは約 110MB。
+- B を選ぶなら MSI にする。MSIX は隔離された環境で動き、ファイルの書き込み先が変わることがある。7.7 からは MSI がない。
+- 使う `pwsh` は、設定で指定した場所 → `tools/pwsh/` → PATH の順に探し、7.6 未満なら使わずに知らせる。
+- Windows PowerShell 5.1 は OS の部品なので残り、両方を同時に使える。
+
+### 7 にして変わること
+- PnP.PowerShell が使え、SharePoint の操作を作り込まずに済む。
+- CLI への引数の引用符が崩れず、CLI との受け渡しの既定が UTF-8 になる。5.1 向けの回避策が要らない。
+- 必要な許可と、管理者の承認が要る操作は**変わらない**。
 
 ## 使う道具(2026-12-24 に公式の配布元で確認)
-Windows に付属する **Windows PowerShell 5.1** を基本にする。
-
 | サービス | 使うもの | 理由 |
 |---|---|---|
-| Slack | `Invoke-RestMethod` で Slack Web API | 追加の導入が要らない。日本語・改行・引用符を崩さず送れる |
-| Notion | 公式 CLI `ntn` | ページの取得・作成・編集を Markdown で行える。本文は標準入力で渡す |
-| Teams・SharePoint | 公式モジュール `Microsoft.Graph.Authentication`(5.1 対応)の `Connect-MgGraph` と `Invoke-MgGraphRequest` | 1 つのモジュールで両方を扱える。既定では Microsoft の共用アプリでサインインするので、アプリ登録なしで始められる |
+| Slack | `Invoke-RestMethod` で Slack Web API | 追加の導入が要らない |
+| Notion | 公式 CLI `ntn` | ページの取得・作成・編集を Markdown で行える |
+| SharePoint | **PnP.PowerShell 3.5**(コミュニティ製) | ファイル・フォルダ・リスト・検索の専用コマンドがそろう。自分のアプリ登録が必須 |
+| Teams | 公式モジュール `Microsoft.Graph.Authentication` の `Invoke-MgGraphRequest` | チャットとチャンネルの両方を扱える。PnP の投稿用コマンドはチャンネル向け。共用アプリでサインインでき、アプリ登録なしで始められる |
 | Copilot Studio の編集 | 公式 CLI `pac`(`pac copilot list / clone / pull / push / publish / status`) | エージェントをファイルとして扱える |
 | Copilot Studio との会話 | PowerShell から API を呼ぶ | 会話用の公式コマンドは見つからなかった。自分のアプリ登録(`CopilotStudio.Copilots.Invoke`)が要る |
+
+- アプリ登録ができない場合、SharePoint は Teams と同じ Graph モジュールで、ファイルの基本操作だけを行う(管理者の承認は別に要る)。
+- アプリ登録ができる場合は、1 つの登録を SharePoint・Teams・Copilot Studio との会話で共用する。
+- PnP と Graph のモジュールは、同じプロセスに読み込むと衝突した報告がある([例](https://github.com/pnp/powershell/issues/3637))。**別々のプロセスに分ける。**
 
 ### 採らないもの
 | 候補 | 理由 |
 |---|---|
-| Slack CLI | `slack api` で投稿や閲覧もできるが、JSON を引数で渡す形で、PowerShell 5.1 では引用符が崩れやすい。必要になれば切り替えられる |
+| Slack CLI | 7 なら `slack api` も問題なく呼べるが、API を直接呼ぶのと機能が変わらず、道具が増えるだけ |
 | PSSlack | 最終版が 2021 年 |
-| `Notion` モジュール(コミュニティ製) | PowerShell 7 が必要。公式 CLI で足りる |
+| `Notion` モジュール(コミュニティ製) | 7 なら動くが、公式 CLI で足りる |
 | MicrosoftTeams、Microsoft.Online.SharePoint.PowerShell | テナントの管理用。投稿やファイルの操作には向かない |
-| PnP.PowerShell | PowerShell 7.4 以上と、自分のアプリ登録が必要。SharePoint のリストなどで Graph では足りないときの**追加の選択肢**とし、そのときは 1 フォルダに置ける PowerShell 7 を使う |
 | `msagent` | プレビュー版で .NET 10 SDK が必要。新しいエージェントをコードで開発するためのもの |
 | `pac copilot mcp` など | MCP は使わない方針のため |
 
@@ -42,12 +68,12 @@ Windows に付属する **Windows PowerShell 5.1** を基本にする。
 | SharePoint(`Sites.ReadWrite.All` など) | 推奨設定では管理者の承認 |
 | Copilot Studio | 編集は環境の作成者の権限。会話はアプリ登録と、設定により管理者の承認 |
 
-PowerShell を使っても、必要な許可は変わらない。共用アプリの利用を組織が止めている場合は、自分のアプリ登録を `Connect-MgGraph -ClientId` に指定する。
+共用アプリの利用を組織が止めている場合は、自分のアプリ登録を `Connect-MgGraph -ClientId` に指定する。
 
 ## 設計
 ```text
-LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 ─▶ 連携用の PowerShell ─▶ 各社の CLI・モジュール・API
-                                                                    └ 資格情報はここだけに渡す
+LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 ─▶ 連携用の pwsh ─▶ 各社の CLI・モジュール・API
+                                                                └ 資格情報はここだけに渡す
 ```
 
 ### 連携用のコマンド
@@ -69,24 +95,29 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
    ```json
    { "id": "0031-post", "kind": "service", "command": "Send-SlackMessage", "args": { "Channel": "C0123", "Text": "…" } }
    ```
-2. **PowerShell のスクリプトから**: 「コマンド実行」がオンなら、同じ名前のコマンドを `run` の中で使い、パイプで組み合わせられる。
+2. **PowerShell のスクリプトから**: 「コマンド実行」がオンなら、`run` の `shell` に **`pwsh`** を指定して、同じ名前のコマンドをパイプで組み合わせられる。
    ```powershell
    Search-Slack '障害 本番' -Limit 20 | Where-Object User -eq '…' | Select-Object Time, Text
    ```
    スクリプト側のコマンドは中継だけを行い、資格情報を持たない。中で 1. と同じ依頼を出す。承認を待つ時間は `run` の制限時間に数えない。
 
+`shell` の今の値(`bash`、`powershell` = 5.1)の動作は変えない。`pwsh` は、PowerShell 7 が見つかるときだけ使える新しい値として足す。
+
 `args` はデータとして渡し、PowerShell の文として組み立てない。同梱のコマンド以外は受け付けない。
 
-### 連携用の PowerShell
-- コマンド実行用とは**別のプロセス**を、連携を使う間だけ常駐させる(`-NoProfile`)。`Microsoft.Graph` の読み込みとサインインを毎回しないため。
-- 道具は、アプリのフォルダの `tools/` に置く。モジュールは `Save-Module`、CLI は公式の配布物を展開し、**版とハッシュを固定**する。`Install-Module`・`winget`・`irm … | iex` は、フォルダの外に入り内容も固定できないので使わない。
+### 連携用の pwsh
+- コマンド実行用とは**別のプロセス**を、連携を使う間だけ動かす(`-NoProfile -NonInteractive`)。Teams 用と SharePoint 用は、モジュールの読み込みとサインインを毎回しないように常駐させる。
+- モジュールは `Save-PSResource -Path` で `tools/modules/` に、CLI は公式の配布物を `tools/` に置き、**版とハッシュを固定**する。`Install-Module`・`winget`・`irm … | iex` は、フォルダの外に入り内容も固定できないので使わない。
+- `PSModulePath` を `tools/modules/` と同梱モジュールに絞り、利用者のフォルダにある別の版を読み込まない。
+- 利用情報の送信は環境変数で止める(`POWERSHELL_TELEMETRY_OPTOUT=1` と、PnP の同様の設定)。
 - 導入は設定画面の「準備する」で利用者が始める。何をどこから取るかを先に示す。
 
 ### ログインと資格情報
 | サービス | 方法 |
 |---|---|
 | Slack・Notion | 公式の画面で作ったトークンを設定画面に貼る。DPAPI(本人の Windows アカウントだけが復号できる)で暗号化し、データフォルダに置く。連携用の PowerShell にだけ、環境変数か標準入力で渡す |
-| Microsoft | `Connect-MgGraph` が開くブラウザか Windows のサインイン画面で本人が行う。`-ContextScope Process` で、トークンをファイルに残さない。アプリを開き直すと再接続する |
+| Teams | `Connect-MgGraph` が開くブラウザか Windows のサインイン画面で本人が行う。`-ContextScope Process` で、トークンをファイルに残さない。アプリを開き直すと再接続する |
+| SharePoint | `Connect-PnPOnline -Interactive -ClientId …` で本人がサインインする。`-PersistLogin` は、トークンをディスクに残すので既定では使わない |
 | `pac` | `pac auth create` で本人がサインインする |
 
 - パスワードと MFA はアプリを通らない。トークンは、チャット・コマンドの引数・ログ・監査記録・結果に出さない。
@@ -105,12 +136,12 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 
 ### 既定と llm-router
 - 既定はすべてオフ。オフの間は、起動方法もファイルも変わらない。
-- llm-router は Linux で動くので、PowerShell 7(`pwsh`)がある場合だけ使える任意の機能とする。WSL では Windows の `powershell.exe` を指定する方法も試す。アカウント機能が有効なサーバでは使えない。
+- llm-router は Linux で動くので、Linux 版の PowerShell 7.6 がある場合だけ使える任意の機能とする。コマンド集は Windows と同じものを使う。`pac` は Linux で使えるコマンドに違いがあるため、編集は app-connector だけとする。アカウント機能が有効なサーバでは使えない。
 - DPAPI は Windows だけなので、Linux ではトークンを 0600 のファイルに置く。
 
 ## 作業予定
-1. 試作: 配布先と同じ Windows PowerShell 5.1 で、道具を 1 フォルダに収めて動くかを確かめる(下の「未確認の点」)
-2. 共通部分: `service` の受付、承認、資格情報、監査、外部の内容を読んだ会話の扱い。模擬 API での試験
+1. 試作: PowerShell 7.6 をアプリのフォルダに展開し、道具がその中だけで動くかを確かめる(下の「未確認の点」)
+2. 共通部分: `pwsh` の検出と導入、`service` の受付、承認、資格情報、監査、外部の内容を読んだ会話の扱い。模擬 API での試験
 3. Notion
 4. Slack
 5. Microsoft のサインインと Teams の投稿
@@ -122,7 +153,8 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 
 ## 受け入れ基準
 - [ ] オフのときの動作が変わらない(サーバ / クライアント)
-- [ ] Windows PowerShell 5.1 で、日本語・改行・引用符・絵文字が崩れずに届く
+- [ ] `shell` が `bash`・`powershell` のコマンド実行の動作が変わらない
+- [ ] PowerShell 7.6 で、日本語・改行・引用符・絵文字が崩れずに届く
 - [ ] 道具とその設定が、アプリのフォルダの外に残らない(残るものは一覧にして示す)
 - [ ] 承認していない書き込みが送られず、承認した内容と送った内容が一致する
 - [ ] トークンが、引数・結果・ログ・監査記録・依頼フォルダに現れない
@@ -132,12 +164,14 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 
 ## 未確認の点
 - `ntn` と `pac` を 1 フォルダに展開して動くか。`pac` のサインイン情報の置き場所を変えられるか
-- `Connect-MgGraph -ContextScope Process` がフォルダの外に何も書かないか、常駐の PowerShell からサインイン画面を出せるか
+- `Connect-MgGraph` と `Connect-PnPOnline` がフォルダの外に何も書かないか、窓を持たない pwsh からサインイン画面を出せるか
 - 利用者のワークスペースとテナントが、トークンの発行・アプリの追加・共用アプリ・本人の同意を許しているか
 - Copilot Studio の環境と、会話にかかる利用枠
-- PowerShell 自身は、起動の高速化用のキャッシュを利用者のフォルダに書く
+- PowerShell 7 は、起動の高速化用のキャッシュなどを利用者のフォルダに書く。どこまで環境変数で移せるか
+- 自分のアプリ登録を作れるか。作れないと、PnP.PowerShell と Copilot Studio との会話は使えない
 
 ## 参考
+- PowerShell 7: [導入](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows) / [サポート期限](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) / [配布物](https://github.com/PowerShell/PowerShell/releases)
 - Slack: [Web API](https://docs.slack.dev/apis/web-api/) / [`slack api`](https://docs.slack.dev/tools/slack-cli/reference/commands/slack_api) / [回数制限](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps)
 - Notion: [CLI](https://developers.notion.com/cli/get-started/overview) / [CLI の認証](https://developers.notion.com/cli/get-started/authentication) / [個人用アクセストークン](https://developers.notion.com/guides/get-started/personal-access-tokens)
 - Microsoft Graph PowerShell: [導入](https://learn.microsoft.com/en-us/powershell/microsoftgraph/installation) / [認証](https://learn.microsoft.com/en-us/powershell/microsoftgraph/authentication-commands) / [同意の設定](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
