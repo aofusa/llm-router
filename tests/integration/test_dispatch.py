@@ -6,6 +6,8 @@ import asyncio
 import base64
 import json
 import os
+import shutil
+import tempfile
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -279,3 +281,22 @@ def test_request_checks(tmp_path: Path, body: str, part: str) -> None:
         why = str(exc)
     assert part in why if part else why == ""
     assert (key_bytes("C-c"), key_bytes("F5")) == (b"\x03", b"\x1b[15~")
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux がない")
+async def test_jobs_on_tmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 利用者の tmux に触れないよう、専用のサーバを使う
+    with tempfile.TemporaryDirectory(prefix="lr-tmux-") as private:
+        monkeypatch.setenv("TMUX_TMPDIR", private)
+        monkeypatch.delenv("TMUX", raising=False)
+        async with running(tmp_path, SESSION_BACKEND="tmux", TMUX_SESSION_NAME="lr-job") as (base, _):
+            c = Client(base)
+            assert (await c.login()).status_code == 200
+            w = Work(c, (tmp_path / "work").resolve())
+            await w.on()
+            r = await w.do("0001-a", "job", name="cat", script='echo 起動; while read -r x; do echo "got $x"; done; exit 4')
+            assert "起動" in r["stdout_tail"], r
+            assert "got こんにちは" in (await w.do("0002-b", "keys", name="cat", text="こんにちは", enter=True))["stdout_tail"]
+            assert "exited with code 4" in (await w.do("0003-c", "keys", name="cat", keys=["C-d"]))["stdout_tail"]
+            assert "got" in (await w.do("0004-d", "kill", name="cat"))["stdout_tail"]
+            await c.close()
