@@ -1,6 +1,6 @@
 # FEAT-041 本人のアカウントで外部サービスを操作する(PowerShell 7、MCP なし)
 
-- ステータス: TODO(設計のみ。実装は指示待ち)
+- ステータス: IN_PROGRESS(共通部分・Notion・Slack を app-connector に実装済み。実物のアカウントでの確認待ち)
 - 優先度: P1
 - 依存: FEAT-016, FEAT-032, FEAT-039, FEAT-040
 
@@ -39,13 +39,12 @@ Slack・Notion・SharePoint・Teams・Copilot Studio を、利用者本人のア
 | Slack | `Invoke-RestMethod` で Slack Web API | 追加の導入が要らない |
 | Notion | 公式 CLI `ntn` | ページの取得・作成・編集を Markdown で行える |
 | SharePoint | **PnP.PowerShell 3.5**(コミュニティ製) | ファイル・フォルダ・リスト・検索の専用コマンドがそろう。自分のアプリ登録が必須 |
-| Teams | 公式モジュール `Microsoft.Graph.Authentication` の `Invoke-MgGraphRequest` | チャットとチャンネルの両方を扱える。PnP の投稿用コマンドはチャンネル向け。共用アプリでサインインでき、アプリ登録なしで始められる |
+| Teams | PnP.PowerShell に同梱の MSAL(Microsoft 公式の認証部品)でサインインし、`Invoke-RestMethod` で Graph を呼ぶ | チャットとチャンネルの両方を扱え、SharePoint とサインインを共用できる。自分のアプリ登録が必須。Graph のモジュールは、読み込むだけで利用者のフォルダに `.mg` を作り、避けられなかった |
 | Copilot Studio の編集 | 公式 CLI `pac`(`pac copilot list / clone / pull / push / publish / status`) | エージェントをファイルとして扱える |
 | Copilot Studio との会話 | PowerShell から API を呼ぶ | 会話用の公式コマンドは見つからなかった。自分のアプリ登録(`CopilotStudio.Copilots.Invoke`)が要る |
 
-- アプリ登録ができない場合、SharePoint は Teams と同じ Graph モジュールで、ファイルの基本操作だけを行う(管理者の承認は別に要る)。
-- アプリ登録ができる場合は、1 つの登録を SharePoint・Teams・Copilot Studio との会話で共用する。
-- PnP と Graph のモジュールは、同じプロセスに読み込むと衝突した報告がある([例](https://github.com/pnp/powershell/issues/3637))。**別々のプロセスに分ける。**
+- Teams・SharePoint・Copilot Studio との会話は、**1 つのアプリ登録と 1 回のサインイン**を共用する。PnP には `Connect-PnPOnline -AccessToken` でトークンを渡す。
+- アプリ登録ができない場合は、`Microsoft.Graph.Authentication`(共用アプリでサインインできる)に替える。空のフォルダ `.mg` が利用者のフォルダに残ることを、利用者が認めたときだけ使う。
 
 ### 採らないもの
 | 候補 | 理由 |
@@ -116,8 +115,7 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 | サービス | 方法 |
 |---|---|
 | Slack・Notion | 公式の画面で作ったトークンを設定画面に貼る。DPAPI(本人の Windows アカウントだけが復号できる)で暗号化し、データフォルダに置く。連携用の PowerShell にだけ、環境変数か標準入力で渡す |
-| Teams | `Connect-MgGraph` が開くブラウザか Windows のサインイン画面で本人が行う。`-ContextScope Process` で、トークンをファイルに残さない。アプリを開き直すと再接続する |
-| SharePoint | `Connect-PnPOnline -Interactive -ClientId …` で本人がサインインする。`-PersistLogin` は、トークンをディスクに残すので既定では使わない |
+| Teams・SharePoint・Copilot Studio との会話 | MSAL が開く既定のブラウザで本人が行う(`http://localhost`、PKCE)。トークンはメモリだけに持ち、アプリを開き直すと再接続する |
 | `pac` | `pac auth create` で本人がサインインする |
 
 - パスワードと MFA はアプリを通らない。トークンは、チャット・コマンドの引数・ログ・監査記録・結果に出さない。
@@ -126,13 +124,14 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 
 ### 承認
 - 読むコマンドは確認なし。書くコマンドは、サービス、アカウント名、宛先の名前、本文の全文、添付を見せて毎回確認する。承認した内容だけを送る。
-- 確認を省く宛先は、利用者だけが設定できる。
+- 確認を省く宛先の設定は、最初は入れない。書き込みは必ず毎回確認する。
 - 自動で送り直さない。結果が分からない書き込みは `unknown` とする。
 
 ### 読んだ内容から操作される危険への備え
 - 読んだ結果に、信頼できないデータである印を付ける。
 - **外部の内容を読んだ会話では、その後のコマンド実行と書き込みを必ず確認する。**「確認なし」の設定より優先する。
-- サービスごとに、内容を渡してよい LLM を選べる。渡せない LLM には切り替えも引き継ぎもしない。
+- 任された作業(`task`)の会話からは、連携を使えない。
+- サービスごとに渡してよい LLM を選ぶ設定は、必要になるまで入れない(利用者は Claude・Grok とも利用の許可を得ている)。
 
 ### 既定と llm-router
 - 既定はすべてオフ。オフの間は、起動方法もファイルも変わらない。
@@ -151,23 +150,50 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 
 1〜4 は Microsoft の許可を待たずに進められる。
 
+## 実装と試作の結果(2026-12-24)
+### 試作(配布先と同じ Windows、フォルダ内だけに展開)
+| 道具 | 結果 |
+|---|---|
+| PowerShell 7.6.11 | 動作。`LOCALAPPDATA` を向け直すと、起動用のキャッシュもデータフォルダに収まる。向け直さずに起動すると `%LOCALAPPDATA%\Microsoft\PowerShell` にできる |
+| `ntn` 0.23.38 | 動作。`NOTION_HOME` で置き場所を変えられる。API の版を固定しないと、起動のたびに外部へ最新の版を聞きに行く |
+| `pac` 2.17.1 | 起動と `pac copilot` の一覧まで動作。設定は `LOCALAPPDATA`、ログは自分のフォルダに置く |
+| PnP.PowerShell 3.5.0 | 読み込みまで動作。フォルダの外への書き込みなし |
+| Microsoft.Graph.Authentication 2.42.0 | 動作するが、`.mg` を利用者のフォルダに作る |
+| MSAL(PnP に同梱) | 読み込みと準備まで動作。サインインの画面は SSH では開けないので未確認 |
+
+### 実装(app-connector)
+- `src/llm_router/services/`: `worker.ps1`(操作の本体)、`relay.ps1`(`run` の中で使うコマンド)、`setup.ps1`(道具の導入)。llm-router と共用する。
+- `client/crates/core/src/services.rs`: トークンの保管(DPAPI)、道具の検出、呼び出し。受付と承認は `dispatch.rs`。
+- 操作 1 件ごとに `pwsh` を起動する(1〜2 秒)。常駐は、サインインを保つ必要がある Microsoft 系で入れる。
+- 承認の画面は、項目ごとの枠に全文を出す。本文に別の項目を装う行があっても見分けられる。
+
+### 分かったこと
+- PowerShell は全角の `“ ” ‘ ’` も引用符として扱う。依頼の JSON は影響を受けないが、スクリプトに書く本文は壊れうるので、案内に書いた。
+- `run` の `shell: pwsh` は、利用者のスクリプトの動作を変えないよう `LOCALAPPDATA` を向け直さない。そのため起動用のキャッシュが利用者のフォルダにできる。
+
+### 試験
+| 対象 | 結果 |
+|---|---|
+| `tests/services/worker.test.ps1`(模擬 API と、本物の PowerShell 7.6.11・`ntn`) | Slack 12 件、Notion 11 件とも合格 |
+| クライアントのコア(Windows・macOS) | 合格(以前から対象外の 1 件を除く)。Windows では本物の PowerShell 7 を使う試験も実行 |
+| 画面の自己診断(macOS) | 14 項目合格 |
+
 ## 受け入れ基準
-- [ ] オフのときの動作が変わらない(サーバ / クライアント)
-- [ ] `shell` が `bash`・`powershell` のコマンド実行の動作が変わらない
-- [ ] PowerShell 7.6 で、日本語・改行・引用符・絵文字が崩れずに届く
+- [x] オフのときの動作が変わらない(クライアント。サーバは未実装)
+- [x] `shell` が `bash`・`powershell` のコマンド実行の動作が変わらない
+- [x] PowerShell 7.6 で、日本語・改行・引用符・絵文字が崩れずに届く
 - [ ] 道具とその設定が、アプリのフォルダの外に残らない(残るものは一覧にして示す)
-- [ ] 承認していない書き込みが送られず、承認した内容と送った内容が一致する
-- [ ] トークンが、引数・結果・ログ・監査記録・依頼フォルダに現れない
-- [ ] 外部の内容を読んだ会話で、コマンドと書き込みが確認なしに動かない
+- [x] 承認していない書き込みが送られず、承認した内容と送った内容が一致する
+- [x] トークンが、引数・結果・ログ・監査記録・依頼フォルダに現れない
+- [x] 外部の内容を読んだ会話で、コマンドと書き込みが確認なしに動かない
 - [ ] 権限が足りないとき、必要な許可を具体的に示す
 - [ ] 各サービスの実物で、読む・書くを 1 回ずつ確かめる
 
 ## 未確認の点
-- `ntn` と `pac` を 1 フォルダに展開して動くか。`pac` のサインイン情報の置き場所を変えられるか
-- `Connect-MgGraph` と `Connect-PnPOnline` がフォルダの外に何も書かないか、窓を持たない pwsh からサインイン画面を出せるか
+- `pac` のサインイン情報が、向け直した場所だけに置かれるか
+- MSAL のサインイン画面を、窓を持たない pwsh から出せるか
 - 利用者のワークスペースとテナントが、トークンの発行・アプリの追加・共用アプリ・本人の同意を許しているか
 - Copilot Studio の環境と、会話にかかる利用枠
-- PowerShell 7 は、起動の高速化用のキャッシュなどを利用者のフォルダに書く。どこまで環境変数で移せるか
 - 自分のアプリ登録を作れるか。作れないと、PnP.PowerShell と Copilot Studio との会話は使えない
 
 ## 参考
