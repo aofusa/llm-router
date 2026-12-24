@@ -177,6 +177,10 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 | `tests/services/worker.test.ps1`(模擬 API と、本物の PowerShell 7.6.11・`ntn`) | Slack 12 件、Notion 11 件とも合格 |
 | クライアントのコア(Windows・macOS) | 合格(以前から対象外の 1 件を除く)。Windows では本物の PowerShell 7 を使う試験も実行 |
 | 画面の自己診断(macOS) | 14 項目合格 |
+| `setup.ps1`(Windows PowerShell 5.1) | 取得・ハッシュの照合・展開・再実行とも動作 |
+| 配布版の exe(配布先の Windows) | `pwsh` と 5.1 での `run`、連携の受付、トークンがないときの案内まで動作 |
+
+実物の Slack・Notion のアカウントでは、まだ試していない。
 
 ## 受け入れ基準
 - [x] オフのときの動作が変わらない(クライアント。サーバは未実装)
