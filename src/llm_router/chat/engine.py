@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from llm_router.chat import connectors, handoff
-from llm_router.chat.dispatch import NOTE, Dispatcher
+from llm_router.chat.dispatch import Dispatcher
 from llm_router.chat.proxy import Relay, resolve
+from llm_router.chat.services import Services
 from llm_router.chat.settings import ChatSettings, ProviderChoice
 from llm_router.chat.store import NotFound, Store, new_id, now_ms
 from llm_router.models import ProviderState, ProviderStatus, RouteAction, utc_now
@@ -80,6 +81,7 @@ class Engine:
             orch.provider_states if not place.owner else {k: v.model_copy(update={"status": ProviderStatus.READY, "last_error": None}) for k, v in orch.provider_states.items()}
         )
         self._settings = self._load_settings()
+        self.services = Services(self)
         self.dispatcher = Dispatcher(self)
 
     # ---- 起動と終了 ----
@@ -92,6 +94,7 @@ class Engine:
         self.spawn(self.refresh_providers())
 
     async def stop(self) -> None:
+        await self.services.stop_setup()
         await self.dispatcher.stop()
         for t in self.turns.values():
             t.stop.set()
@@ -176,7 +179,9 @@ class Engine:
                 raise ValueError(f"知らないサービスです: {p.id}")
         if s.commands.enabled and not self.dispatcher.available:
             raise ValueError("アカウント機能を使うサーバでは、ファイル経由のコマンド実行を使えません")
-        if not self.trusted and (s.shell or s.default_cwd or any(p.command for p in s.providers)):
+        if s.services.enabled and not self.services.available:
+            raise ValueError("アカウント機能を使うサーバでは、外部サービスを使えません")
+        if not self.trusted and (s.shell or s.services.pwsh or s.default_cwd or any(p.command for p in s.providers)):
             raise ValueError("CLI の場所・シェル・作業フォルダは管理者だけが変えられます")
         self.store.set_value("settings", s.model_dump(mode="json"))
         if not self.place.owner:
@@ -335,7 +340,7 @@ class Engine:
         return Launch(
             model=model, effort=effort, permission_mode=self.settings.permission_mode,
             add_dirs=() if inside else (str(self.attachments_dir),), trust_project=bool(self.place.owner) and cwd == str(self.place.workspace),
-            note=NOTE if self.dispatcher.offers(cwd) else "", auto_approve=self.dispatcher.unattended(conversation),
+            note=self.dispatcher.note(cwd), auto_approve=self.dispatcher.unattended(conversation),
         )
 
     async def check_login(self, pid: str) -> bool | None:
@@ -431,6 +436,16 @@ class Engine:
                 raise ValueError("コマンドが正しくありません")
             self.spawn(self._type_when_ready(pane, line))
         self.spawn(self._watch_shell(pane, pid))
+        return pane
+
+    async def open_tool(self, title: str, command: list[str], env: dict[str, str]) -> str:
+        """決めたコマンドだけを端末で実行し、終わったら結果を読めるようにして閉じる。"""
+        pane = f"shell-{new_id()[:8]}"
+        program = ["/bin/sh", "-c", '"$@"; printf "\\n終わりました。Enter で閉じます。"; read -r _', "sh", *command]
+        await self.backend.start(provider=pane, command=program, env=env, cwd=str(self.place.workspace))
+        self.shells[pane] = Shell(pane, title, "")
+        self.emit("panes")
+        self.spawn(self._watch_shell(pane, ""))
         return pane
 
     async def open_job(self, name: str, program: list[str], env: dict[str, str], cwd: str) -> None:

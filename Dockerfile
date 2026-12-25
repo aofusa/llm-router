@@ -33,6 +33,13 @@ RUN dnf install -y --setopt=install_weak_deps=False \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
+# Optional external services (Slack, Notion): the .NET runtime needs ICU for culture-aware text.
+# The tools themselves are installed later from the settings screen into ROUTER_STATE_DIR.
+ARG INSTALL_SERVICES=false
+RUN if [ "$INSTALL_SERVICES" = "true" ]; then \
+        dnf install -y --setopt=install_weak_deps=False libicu && dnf clean all && rm -rf /var/cache/dnf; \
+    fi
+
 # Create non-root runtime user and directories
 RUN useradd -m -u 1000 -s /bin/bash router \
     && mkdir -p /app /workspace /var/lib/llm-router /var/cache/huggingface/hub /etc/llm-router/entrypoint.d \

@@ -338,7 +338,7 @@ fn find_bash(path: Option<&str>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn powershell() -> PathBuf {
+pub(crate) fn powershell() -> PathBuf {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
@@ -1027,7 +1027,9 @@ trap 'exit 143' TERM
             // PowerShell 5.1 は BOM がないと UTF-8 と見なさない
             fs::write(&user, format!("\u{feff}{}", q.script.replace('\n', "\r\n")))?;
             let start = cwd.or_else(|| Some(PathBuf::from(&old)).filter(|p| p.is_dir()));
-            let mut go = start.map(|c| format!("Set-Location -LiteralPath {}\r\n", ps(&c))).unwrap_or_default();
+            // 起動するときだけ向け直した場所を、利用者のスクリプトには見せない
+            let back = std::env::var_os("ProgramData").filter(|_| seven).map(|p| format!("$env:ProgramData = {}\r\n", ps(Path::new(&p)))).unwrap_or_default();
+            let mut go = back + &start.map(|c| format!("Set-Location -LiteralPath {}\r\n", ps(&c))).unwrap_or_default();
             if let Some(r) = if seven { self.relay_script()? } else { None } {
                 go += &format!(". {}\r\n", ps(&r));
             }
@@ -1042,8 +1044,12 @@ trap 'exit 143' TERM
                     ps(&place)
                 ),
             )?;
-            cmd = Command::new(if seven { self.find_pwsh()?.0 } else { powershell() });
-            cmd.args(["-NoProfile", "-NonInteractive", "-File"]).arg(&wrap);
+            let program = if seven { self.find_pwsh()? } else { vec![powershell().to_string_lossy().into_owned()] };
+            cmd = Command::new(&program[0]);
+            if seven {
+                cmd.envs(self.pwsh_env()?);
+            }
+            cmd.args(&program[1..]).args(["-NoProfile", "-NonInteractive", "-File"]).arg(&wrap);
         }
         let out = |n: &str| fs::File::create(files.at("done", &format!("{}.{n}.txt", q.id)));
         cmd.current_dir(folder).envs(self.run_env(&q.id)).env("CCWORK_HANDOFF", &files.dir).stdin(Stdio::null()).stdout(out("stdout")?).stderr(out("stderr")?);
@@ -1222,7 +1228,13 @@ trap 'exit 143' TERM
         let program = if matches!(q.shell.as_str(), "powershell" | "pwsh") {
             let f = files.at("jobs", &format!("{}.ps1", q.name));
             fs::write(&f, format!("\u{feff}{}", q.script.replace('\n', "\r\n")))?;
-            vec![text(if q.shell == "pwsh" { self.find_pwsh()?.0 } else { powershell() }), "-NoProfile".into(), "-File".into(), text(f)]
+            let mut program = if q.shell == "pwsh" { self.find_pwsh()? } else { vec![text(powershell())] };
+            program.push("-NoProfile".into());
+            match std::env::var_os("ProgramData").filter(|_| q.shell == "pwsh") {
+                Some(p) => program.extend(["-Command".into(), format!("$env:ProgramData = {}; . {}", ps(Path::new(&p)), ps(&f))]),
+                None => program.extend(["-File".into(), text(f)]),
+            }
+            program
         } else {
             let exe = find_bash(self.opts.path.as_deref()).context("bash was not found (on Windows, install Git for Windows or use shell=powershell)")?;
             let f = files.at("jobs", &format!("{}.sh", q.name));
@@ -1231,6 +1243,9 @@ trap 'exit 143' TERM
         };
         let mut spec = self.spec(id, &format!("ジョブ {}", q.name), "", PaneKind::Job, program, cwd);
         spec.env.extend(self.run_env(&q.id));
+        if q.shell == "pwsh" {
+            spec.env.extend(self.pwsh_env()?);
+        }
         spec.env.push(("CCWORK_JOB".into(), q.name.clone()));
         let p = self.panes.start(spec)?;
         self.emit(json!({ "type": "panes" }));

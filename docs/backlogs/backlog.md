@@ -58,6 +58,9 @@
 | FEAT-039 | [クライアント] CLI 専用モード | P1 | REVIEW | FEAT-036, FEAT-038 | [FEAT-039_cli-mode.md](features/FEAT-039_cli-mode.md) |
 | FEAT-040 | ファイル経由のコマンド実行・常駐ジョブ・作業の委任(ccwork の取り込み、既定オフ) | P1 | DONE | FEAT-014, FEAT-036, FEAT-039 | [FEAT-040_command-jobs.md](features/FEAT-040_command-jobs.md) |
 | FEAT-041 | 本人のアカウントで外部サービスを操作する(PowerShell 7、MCP なし。Slack・Notion・SharePoint・Teams・Copilot Studio) | P1 | IN_PROGRESS | FEAT-016, FEAT-032, FEAT-039, FEAT-040 | [FEAT-041_account-services.md](features/FEAT-041_account-services.md) |
+| FEAT-042 | 画面からの連携セットアップ(PowerShell と dotnet。app-connector・llm-router 共通) | P1 | IN_PROGRESS | FEAT-041 | [FEAT-042_service-setup.md](features/FEAT-042_service-setup.md) |
+| FEAT-043 | GitHub セルフホストランナーと、AWS 上での自動テスト(llm-router、既定オフ) | P2 | TODO | FEAT-010, FEAT-018, FEAT-040, FEAT-042, FEAT-044 | [FEAT-043_github-runner.md](features/FEAT-043_github-runner.md) |
+| FEAT-044 | AWS の操作(llm-router、既定オフ) | P2 | IN_PROGRESS | FEAT-041, FEAT-042 | [FEAT-044_aws-operations.md](features/FEAT-044_aws-operations.md) |
 
 ---
 
@@ -73,6 +76,7 @@
 | BUG-006 | [クライアント] CLI の初回設定とログイン待ちの画面を見分けられない | 中 | REVIEW | FEAT-036 | [BUG-006_first-run-screens.md](bugs/BUG-006_first-run-screens.md) |
 | BUG-007 | [クライアント] 答えた承認がもう一度出る | 中 | DONE | FEAT-036 | [BUG-007_repeated-approval.md](bugs/BUG-007_repeated-approval.md) |
 | BUG-008 | [クライアント] Grok への依頼の記号が消え、回答に画面の飾りが混ざる | 高 | DONE | FEAT-036 | [BUG-008_grok-answers.md](bugs/BUG-008_grok-answers.md) |
+| BUG-009 | [クライアント] 起動後、Claude と Grok が「確認中」のまま変わらない | 中 | IN_PROGRESS | FEAT-041 | [BUG-009_stale-status-at-startup.md](bugs/BUG-009_stale-status-at-startup.md) |
 
 ---
 

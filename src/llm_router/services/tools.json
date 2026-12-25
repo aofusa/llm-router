@@ -1,0 +1,107 @@
+{
+ "services": {
+  "slack": [
+   "dotnet",
+   "pwsh"
+  ],
+  "notion": [
+   "dotnet",
+   "pwsh",
+   "ntn"
+  ],
+  "aws": [
+   "aws"
+  ]
+ },
+ "tools": {
+  "dotnet": {
+   "title": ".NET SDK",
+   "version": "10.0.405",
+   "from": "Microsoft",
+   "files": {
+    "win-x64": {
+     "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip",
+     "bytes": 303609984,
+     "hash": "0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282"
+    },
+    "linux-x64": {
+     "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
+     "bytes": 243163691,
+     "hash": "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5"
+    },
+    "linux-arm64": {
+     "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz",
+     "bytes": 235455556,
+     "hash": "edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb"
+    }
+   }
+  },
+  "pwsh": {
+   "title": "PowerShell",
+   "version": "7.6.11",
+   "from": "Microsoft(NuGet)",
+   "package": "PowerShell",
+   "files": {
+    "win-x64": {
+     "url": "https://api.nuget.org/v3-flatcontainer/powershell/7.6.11/powershell.7.6.11.nupkg",
+     "bytes": 43313239,
+     "hash": "9d71cb237eabdcbefb37ea1e51044fcbb736517c8e9b8d69d348014a92208f92"
+    },
+    "linux-x64": {
+     "url": "https://api.nuget.org/v3-flatcontainer/powershell/7.6.11/powershell.7.6.11.nupkg",
+     "bytes": 43313239,
+     "hash": "9d71cb237eabdcbefb37ea1e51044fcbb736517c8e9b8d69d348014a92208f92"
+    },
+    "linux-arm64": {
+     "url": "https://api.nuget.org/v3-flatcontainer/powershell/7.6.11/powershell.7.6.11.nupkg",
+     "bytes": 43313239,
+     "hash": "9d71cb237eabdcbefb37ea1e51044fcbb736517c8e9b8d69d348014a92208f92"
+    }
+   }
+  },
+  "ntn": {
+   "title": "Notion CLI",
+   "version": "0.23.38",
+   "from": "Notion",
+   "files": {
+    "win-x64": {
+     "url": "https://ntn.dev/releases/v0.23.38/ntn-x86_64-pc-windows-msvc.zip",
+     "bytes": 6357559,
+     "hash": "02a3614b4619d0b52bff14ced767071f4b11d1295bdda7f2fc88d6c7ff72a1be",
+     "inner": "ntn-x86_64-pc-windows-msvc"
+    },
+    "linux-x64": {
+     "url": "https://ntn.dev/releases/v0.23.38/ntn-x86_64-unknown-linux-musl.tar.gz",
+     "bytes": 6947127,
+     "hash": "71e82f9aa21a477ac9b9f1a8b45f6a13ad82ae7cd87b9b55cc3f0955c4477c4a",
+     "inner": "ntn-x86_64-unknown-linux-musl"
+    },
+    "linux-arm64": {
+     "url": "https://ntn.dev/releases/v0.23.38/ntn-aarch64-unknown-linux-musl.tar.gz",
+     "bytes": 6612453,
+     "hash": "04831ec267c1113a8653ee2e265d63b6d31ae660b670d7d2d3efadfd74a58a02",
+     "inner": "ntn-aarch64-unknown-linux-musl"
+    }
+   }
+  },
+  "aws": {
+   "title": "AWS CLI",
+   "version": "2.44.8",
+   "from": "AWS",
+   "files": {
+    "linux-x64": {
+     "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.8.zip",
+     "bytes": 80830825,
+     "hash": "26bcf80dd4a42ea441b4d0e6a993bc517814e4aa2af56d9b943996148cbeae32",
+     "inner": "aws/dist"
+    },
+    "linux-arm64": {
+     "url": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.8.zip",
+     "bytes": 78284785,
+     "hash": "6310548fa94e90bfa2a789495d841076a5997ae484ede67dca89c7e649a8e348",
+     "inner": "aws/dist"
+    }
+   }
+  }
+ }
+}

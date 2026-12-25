@@ -57,7 +57,7 @@ async def call(e: Engine, name: str, a: dict[str, Any]) -> Any:
                 "version": __version__, "settings": e.settings.model_dump(mode="json"), "providers": e.statuses(), "catalog": e.catalog(),
                 "conversations": st.conversations(), "connectors": e.connector_view(), "running": list(e.turns), "approvals": e.approvals(),
                 "workspace": str(e.place.workspace), "proxy_password_set": bool(e.proxy_password()), "free_shell": e.trusted,
-                "commands": e.dispatcher.status(),
+                "commands": e.dispatcher.status(), "services": e.services.status(),
             }
         case "conversations.list":
             return st.conversations()
@@ -168,6 +168,28 @@ async def call(e: Engine, name: str, a: dict[str, Any]) -> Any:
                 raise ValueError(str(exc)) from exc
             w.close()
             return {"ms": int((time.monotonic() - t) * 1000), "via": f"{up.host}:{up.port}" if up else "直接"}
+        case "services.status":
+            return e.services.status()
+        case "services.setup":
+            await e.services.setup(_need(a, "service"))
+            return e.services.status()
+        case "services.setup.stop":
+            await e.services.stop_setup()
+        case "services.tools.remove":
+            await e.services.remove_tools()
+            return e.services.status()
+        case "services.connect":
+            return await e.services.connect(_need(a, "service"), _need(a, "token"))
+        case "services.test":
+            return await e.services.test(_need(a, "service"))
+        case "services.aws.save":
+            await e.services.save_aws(a)
+            return e.services.status()
+        case "services.aws.login":
+            return {"pane_id": await e.services.login_aws()}
+        case "services.token":
+            e.services.set_token(_need(a, "service"), str(a.get("token") or ""))
+            return e.services.status()
         case "audit.list":
             return st.audit_list(200)
         case "about.licenses":

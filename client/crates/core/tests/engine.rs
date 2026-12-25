@@ -602,6 +602,107 @@ fn services_work_without_commands_and_tell_what_is_missing() {
 }
 
 #[test]
+fn connecting_keeps_only_tokens_that_work() {
+    let t = setup(&[]);
+    t.services_on();
+    let connect = |token: &str| t.call("services.connect", &json!({ "service": "slack", "token": token }));
+    let status = || t.call("services.status", &json!({})).unwrap();
+    assert!(connect("xoxb-bot").is_err() && connect("xoxp-wrong").unwrap_err().to_string().contains("invalid_auth ***"));
+    assert_eq!(status()["accounts"]["slack"], "");
+    // 前のトークンは残っている
+    assert_eq!(t.call("services.test", &json!({ "service": "slack" })).unwrap()["account"], "taro @ Example");
+    connect("xoxp-test").unwrap();
+    assert_eq!((&status()["accounts"]["slack"], &status()["tokens"]["slack"]), (&json!("taro @ Example"), &json!(true)));
+    t.call("services.token", &json!({ "service": "slack", "token": "" })).unwrap();
+    assert_eq!((&status()["accounts"]["slack"], &status()["tokens"]["slack"]), (&json!(""), &json!(false)));
+    // 道具の導入は、オフの間とコマンドからは始められない
+    t.services(json!({ "enabled": false }));
+    assert!(t.call("services.setup", &json!({ "service": "slack" })).is_err());
+    for op in ["services.setup", "services.connect", "services.tools.remove", "services.token"] {
+        assert!(t.call_from_cli(op, &json!({ "service": "slack" })).unwrap_err().to_string().contains("使えません"), "{op}");
+    }
+}
+
+/// 公式の配布元から実際に取り込む(約 350MB)。環境変数 AC_TEST_SETUP があるときだけ。
+#[test]
+fn installs_the_tools_and_uses_them() {
+    if !cfg!(windows) || std::env::var("AC_TEST_SETUP").is_err() {
+        return eprintln!("AC_TEST_SETUP がないので省略");
+    }
+    // PATH に PowerShell 7 がある端末でも、入れたものを使わせる
+    let t = setup(&[]);
+    t.services(json!({ "enabled": true, "notion": true }));
+    let status = || t.call("services.status", &json!({})).unwrap();
+    let wait = |what: &str, limit: u64, f: &dyn Fn(&Value) -> bool| {
+        let end = Instant::now() + Duration::from_secs(limit);
+        loop {
+            let s = status();
+            if f(&s) {
+                return s;
+            }
+            assert!(Instant::now() < end, "{what}: {s}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let names: Vec<Value> = status()["missing"]["notion"].as_array().unwrap().iter().map(|x| x["name"].clone()).collect();
+    assert_eq!(names, ["dotnet", "pwsh", "ntn"]);
+    t.call("services.setup", &json!({ "service": "notion" })).unwrap();
+    assert!(t.call("services.setup", &json!({ "service": "slack" })).is_err(), "同時に 2 つ始まった");
+    // 途中で止め、もう一度始めると終わる
+    wait("取得の開始", 60, &|s| s["setup"]["tools"][0]["done"].as_i64() > Some(0));
+    t.call("services.setup.stop", &json!({})).unwrap();
+    let s = wait("停止", 20, &|s| s["setup"]["running"] == false);
+    assert_eq!((&s["setup"]["error"], s["missing"]["notion"].as_array().unwrap().len()), (&json!("止めました"), 3));
+    t.call("services.setup", &json!({ "service": "notion" })).unwrap();
+    let s = wait("導入", 400, &|s| s["setup"]["running"] == false);
+    assert!(s["setup"]["error"] == "" && s["missing"]["notion"] == json!([]) && s["pwsh"].as_str().unwrap().contains(".store"), "{s}");
+    // 入れた PowerShell と ntn で、本物の相手に断られるところまで進む
+    let e = t.call("services.connect", &json!({ "service": "notion", "token": "ntn_invalid" })).unwrap_err().to_string();
+    assert!(e.contains("API token is invalid"), "{e}");
+    // run とジョブからも使える。起動の間だけ向け直した場所は、スクリプトには見えない
+    t.commands_on(json!({}));
+    let script = "\"$($PSVersionTable.PSVersion)|$env:ProgramData|日本語\"; try { Search-Notion x } catch { \"$_\" }";
+    let want = format!("7.6.11|{}|日本語", std::env::var("ProgramData").unwrap());
+    let r = t.request("0001-a", "run", json!({ "shell": "pwsh", "script": script, "timeout_sec": 60 }));
+    let out = r["stdout_tail"].as_str().unwrap();
+    assert!(r["status"] == "done" && out.contains(&want) && out.contains("トークンが設定されていません"), "{r}");
+    t.request("0002-b", "job", json!({ "shell": "pwsh", "name": "ps", "script": "\"$env:ProgramData\"; Read-Host" }));
+    std::thread::sleep(Duration::from_secs(5));
+    let r = t.request("0003-c", "screen", json!({ "name": "ps" }));
+    assert!(r["stdout_tail"].as_str().unwrap().contains(&std::env::var("ProgramData").unwrap()), "{r}");
+    t.request("0004-d", "kill", json!({ "name": "ps" }));
+    t.call("services.tools.remove", &json!({})).unwrap();
+    assert_eq!(status()["missing"]["notion"].as_array().unwrap().len(), 3);
+}
+
+/// 状態を見せるだけでは PowerShell を起動しない。オフの間は探しもしない。
+#[test]
+fn looking_at_the_status_never_starts_powershell() {
+    let t = setup(&[]);
+    let dir = t.workspace().parent().unwrap().join("tools/pwsh-7.6.11");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(&t.settings().providers[0].command, dir.join(format!("pwsh{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    let see = || {
+        let a = t.call("bootstrap", &json!({})).unwrap()["services"].take();
+        assert_eq!(a, t.call("services.status", &json!({})).unwrap());
+        assert!(!dir.join("started.log").exists(), "PowerShell を起動した");
+        a
+    };
+    let off = see();
+    assert!(off["pwsh"] == "" && off["error"] == "", "{off}");
+    assert!(!t.workspace().parent().unwrap().join("services").exists(), "オフなのに用意した");
+    t.services(json!({ "enabled": true, "slack": true }));
+    assert!(see()["pwsh"].as_str().unwrap().starts_with("版は使うとき"));
+    let deps = |v: &str| std::fs::write(dir.join("pwsh.deps.json"), json!({ "libraries": { "pwsh/1": {}, format!("Microsoft.PowerShell.SDK/{v}"): {} } }).to_string()).unwrap();
+    deps("7.6.12");
+    assert!(see()["pwsh"].as_str().unwrap().starts_with("PowerShell 7.6.12("));
+    deps("7.4.1");
+    // PATH に別の PowerShell 7 がある端末では、そちらが使われる
+    let old = see();
+    assert!(old["error"].as_str().unwrap().contains("7.4.1") || old["pwsh"] != "", "{old}");
+}
+
+#[test]
 fn service_writes_send_only_what_the_user_approved() {
     let t = setup(&[]);
     t.services_on();

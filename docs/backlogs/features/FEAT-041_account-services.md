@@ -148,13 +148,15 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 7. Copilot Studio の編集、続いて会話
 8. llm-router への反映、配布版での確認
 
+導入とログインの画面、llm-router への反映は [FEAT-042](FEAT-042_service-setup.md) で行う。
+
 1〜4 は Microsoft の許可を待たずに進められる。
 
 ## 実装と試作の結果(2026-12-24)
 ### 試作(配布先と同じ Windows、フォルダ内だけに展開)
 | 道具 | 結果 |
 |---|---|
-| PowerShell 7.6.11 | 動作。`LOCALAPPDATA` を向け直すと、起動用のキャッシュもデータフォルダに収まる。向け直さずに起動すると `%LOCALAPPDATA%\Microsoft\PowerShell` にできる |
+| PowerShell 7.6.11 | 動作。`LOCALAPPDATA` を向け直すと、起動用のキャッシュはデータフォルダに収まるが、空の `%LOCALAPPDATA%\Microsoft\PowerShell` は作られる(2026-12-25 に訂正。BUG-009)。向け直さずに起動すると `%LOCALAPPDATA%\Microsoft\PowerShell` にできる |
 | `ntn` 0.23.38 | 動作。`NOTION_HOME` で置き場所を変えられる。API の版を固定しないと、起動のたびに外部へ最新の版を聞きに行く |
 | `pac` 2.17.1 | 起動と `pac copilot` の一覧まで動作。設定は `LOCALAPPDATA`、ログは自分のフォルダに置く |
 | PnP.PowerShell 3.5.0 | 読み込みまで動作。フォルダの外への書き込みなし |
@@ -183,7 +185,7 @@ LLM ─ .handoff(service / run の PowerShell)─▶ 本体 ─ 検査・承認 
 実物の Slack・Notion のアカウントでは、まだ試していない。
 
 ## 受け入れ基準
-- [x] オフのときの動作が変わらない(クライアント。サーバは未実装)
+- [ ] オフのときの動作が変わらない(BUG-009 により未達。サーバは未実装)
 - [x] `shell` が `bash`・`powershell` のコマンド実行の動作が変わらない
 - [x] PowerShell 7.6 で、日本語・改行・引用符・絵文字が崩れずに届く
 - [ ] 道具とその設定が、アプリのフォルダの外に残らない(残るものは一覧にして示す)

@@ -1,7 +1,7 @@
 // `app-connector --smoke-test 結果.json` のときだけ読み込まれる自己診断。
 // 実物の CLI には表示と入力欄の確認だけを行い、依頼は模擬 CLI にだけ送る。
-import { rpc, toBase64 } from './bridge.js';
-import { S, openConversation } from './app.js';
+import { deliver, rpc, toBase64 } from './bridge.js';
+import { S, load, openConversation } from './app.js';
 import * as terminal from './terminal.js';
 import { showSettings } from './settings.js';
 
@@ -153,6 +153,14 @@ async function main() {
     $('#search').value = '';
     $('#search').dispatchEvent(new Event('input'));
   });
+  await step('読み込み中に届いた状態が、古い内容で上書きされない', async () => {
+    const wait = load();
+    deliver({ type: 'providers', providers: S.providers.map((p) => ({ ...p, reason: '新しい状態' })) });
+    await wait;
+    check(S.providers.length && S.providers.every((p) => p.reason === '新しい状態'), JSON.stringify(S.providers));
+    await load();
+    check(S.providers.every((p) => p.reason !== '新しい状態'), '読み込み直しても変わらない');
+  });
   await step('設定の全項目を開く', async () => {
     const seen = [];
     for (const t of ['services', 'connectors', 'mcp', 'proxy', 'chat', 'commands', 'accounts', 'look', 'audit', 'about']) {
@@ -163,6 +171,21 @@ async function main() {
     }
     await openConversation(S.id);
     return seen;
+  });
+  await step('外部サービスは、確認してからでないと何も入れない', async () => {
+    showSettings('accounts');
+    const root = $('#settings'), sections = () => root.querySelectorAll('[data-service]');
+    check(!sections().length && !S.settings.services.enabled, '最初からオンになっている');
+    root.querySelector('input[type=checkbox]').click();
+    const slack = await until('サービスの一覧', () => sections().length === 2 && sections()[0]);
+    [...slack.querySelectorAll('button')].find((b) => b.innerText === '連携する').click();
+    const text = await until('確認の画面', () => { const t = sections()[0].innerText; return /インストールする|自動で入れられません|トークン/.test(t) && t; });
+    check(!S.info.services.setup, '確認の前に導入が始まった');
+    [...sections()[0].querySelectorAll('button')].find((b) => b.innerText === 'やめる').click();
+    root.querySelector('input[type=checkbox]').click();
+    await until('オフ', () => !sections().length && !S.settings.services.enabled);
+    await openConversation(S.id);
+    return text;
   });
   await step('ファイル経由のコマンド実行を画面で切り替える', async () => {
     showSettings('commands');

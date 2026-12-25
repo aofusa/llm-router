@@ -1,4 +1,4 @@
-import { rpc, onEvent, listen, saveText, onFileDrop, toBase64, pickFolder, desktop } from './bridge.js';
+import { rpc, onEvent, deliver, listen, saveText, onFileDrop, toBase64, pickFolder, desktop } from './bridge.js';
 import { $, el, markdown, dialog, confirmBox, promptBox, time } from './dom.js';
 import * as terminal from './terminal.js';
 import { showSettings } from './settings.js';
@@ -359,7 +359,12 @@ document.addEventListener('keydown', (e) => {
 
 // ---- 本体からの知らせ ----
 
+// 全体の状態を読み込む間に届いた知らせ。読み込んだ内容のほうが古いことがあるので、反映した後にもう一度当てる
+const loading = new Set();
+const AGAIN = ['providers', 'connectors', 'commands', 'service_setup', 'settings', 'approval', 'approval_done', 'turn_done'];
+
 onEvent((e) => {
+  if (AGAIN.includes(e.type)) loading.forEach((l) => l.push(e));
   const here = e.conversation_id === S.id;
   switch (e.type) {
     case 'message': {
@@ -393,7 +398,7 @@ onEvent((e) => {
       break;
     }
     case 'approval':
-      S.approvals.push(e.approval);
+      S.approvals = [...S.approvals.filter((a) => a.id !== e.approval.id), e.approval];
       if (e.approval.conversation_id === S.id) { renderMessages(); bottom(); }
       break;
     case 'approval_done':
@@ -434,11 +439,14 @@ export function applySettings(s) {
 }
 
 export async function load() {
-  const b = await rpc('bootstrap');
+  const missed = [];
+  loading.add(missed);
+  const b = await rpc('bootstrap').finally(() => loading.delete(missed));
   Object.assign(S, { providers: b.providers, catalog: b.catalog, conversations: b.conversations, connectors: b.connectors, running: new Set(b.running), approvals: b.approvals, info: b });
   applySettings(b.settings);
   // 一般の利用者(Web 版)には自由なシェルを出さない
   $('#new-shell').hidden = b.free_shell === false;
+  missed.forEach(deliver);
 }
 
 if (desktop) document.title = 'app-connector';

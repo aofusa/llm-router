@@ -337,6 +337,9 @@ class Store:
             (self.owner, now_ms(), cid, provider, action, detail[:2000]),
         )
 
+    def has_audit(self, cid: str, action: str) -> bool:
+        return self.db.one("SELECT 1 AS x FROM audit_log WHERE owner=? AND conversation_id=? AND action=? LIMIT 1", (self.owner, cid, action)) is not None
+
     def audit_list(self, limit: int = 200) -> list[Row]:
         return self.db.all(
             "SELECT at,conversation_id,provider,action,detail FROM audit_log WHERE owner=? ORDER BY id DESC LIMIT ?", (self.owner, limit)

@@ -4,7 +4,7 @@ export const desktop = !!T;
 
 let handlers = [];
 export const onEvent = (f) => handlers.push(f);
-const deliver = (e) => handlers.forEach((f) => f(e));
+export const deliver = (e) => handlers.forEach((f) => f(e));
 
 function csrf() {
   return document.cookie.split('; ').find((c) => c.startsWith('llm_router_csrf='))?.slice(16) ?? '';

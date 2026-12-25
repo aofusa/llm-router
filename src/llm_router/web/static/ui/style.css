@@ -113,6 +113,10 @@ a { color: var(--accent); }
 .svc { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 14px 16px; margin: 12px 0; }
 .svc > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .svc h3 { font-size: 16px; }
+.svc pre { white-space: pre-wrap; font: 13px/1.6 ui-monospace, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.svc .steps { list-style: none; padding: 0; margin: 10px 0; }
+.svc .steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .svc .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 12px; }
 .svc .grid label { font-size: 13px; color: var(--dim); }
 .svc .grid :is(input, select) { width: 100%; color: var(--text); font-size: 15px; }
